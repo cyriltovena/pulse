@@ -1,4 +1,5 @@
 #import "Menu.h"
+#import "AppKitBridge.h"
 #import <ServiceManagement/ServiceManagement.h>
 
 @interface PUPanel : NSPanel
@@ -53,7 +54,7 @@
     PUSampler *_sampler;
     dispatch_source_t _timer;
     NSMenu *_menu;
-    NSMenuItem *_dockerItem, *_loginItem, *_loginSettings;
+    pulse_MenuItems _items;
     BOOL _showingMenu, _loginFailed;
 }
 
@@ -87,14 +88,16 @@
 
 - (SMAppService *)loginService { return SMAppService.mainAppService; }
 
-- (void)updateLoginItem {
-    // macOS owns this setting. The user can change it outside Pulse.
+- (void)updateMenu {
     SMAppServiceStatus status = self.loginService.status;
-    BOOL pending = status == SMAppServiceStatusRequiresApproval;
-    _loginItem.state = pending ? NSControlStateValueMixed :
-        status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    _loginItem.title = pending ? @"Open at Login · Approval Needed" : @"Open at Login";
-    _loginSettings.hidden = !pending && !_loginFailed && status != SMAppServiceStatusNotFound;
+    pulse_MenuState state = {
+        .enabled = status == SMAppServiceStatusEnabled,
+        .pending = status == SMAppServiceStatusRequiresApproval,
+        .needs_settings = _loginFailed || status == SMAppServiceStatusNotFound,
+        .docker = _sampler.monitorDocker,
+    };
+    pulse_menu_state(&_items, &state);
+    PUCheckAppKit();
 }
 
 - (void)openLoginSettings:(id)sender {
@@ -107,33 +110,33 @@
     BOOL enable = sender.state == NSControlStateValueOff;
     BOOL ok = enable ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
     _loginFailed = !ok;
-    [self updateLoginItem];
+    [self updateMenu];
     NSString *message;
-    if (_loginItem.state == NSControlStateValueMixed) {
+    if (sender.state == NSControlStateValueMixed) {
         message = @"Allow Pulse in System Settings › Login Items";
     } else if (!ok) {
         message = @"Could not change Open at Login. Check Login Items.";
         NSLog(@"Open at Login: %@", error.localizedDescription);
     } else {
-        message = _loginItem.state == NSControlStateValueOn ? @"Pulse will open at login" : @"Open at Login is off";
+        message = sender.state == NSControlStateValueOn ? @"Pulse will open at login" : @"Open at Login is off";
     }
     [_dashboard showNotice:message];
 }
 
 - (NSMenu *)options {
-    [self updateLoginItem];
+    [self updateMenu];
     return _menu;
 }
 
 - (void)showOptions:(NSView *)button {
     _showingMenu = YES;
-    [self.options popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSMaxY(button.bounds) + 3) inView:button];
+    pulse_popup(PURef(self.options), PURef(button));
+    PUCheckAppKit();
     _showingMenu = NO;
 }
 
 - (void)toggleDocker:(id)sender {
-    _sampler.monitorDocker = sender != _dockerItem || !_sampler.monitorDocker;
-    _dockerItem.state = _sampler.monitorDocker ? NSControlStateValueOn : NSControlStateValueOff;
+    _sampler.monitorDocker = PURef(sender) != _items.docker || !_sampler.monitorDocker;
     [NSUserDefaults.standardUserDefaults setBool:_sampler.monitorDocker forKey:@"MonitorLocalDocker"];
 }
 
@@ -143,23 +146,8 @@
         [self showOptions:_item.button];
         return;
     }
-    if (_panel.isVisible) {
-        [_panel orderOut:nil];
-        return;
-    }
-    NSStatusBarButton *button = _item.button;
-    NSRect anchor = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
-    NSScreen *screen = button.window.screen ?: NSScreen.mainScreen;
-    NSRect visible = screen.visibleFrame;
-    NSSize size = [_dashboard sizeForAvailableHeight:visible.size.height - 10];
-    [_panel setContentSize:size];
-    CGFloat x = MIN(MAX(NSMinX(visible) + 6, NSMidX(anchor) - size.width / 2),
-                    NSMaxX(visible) - size.width - 6);
-    CGFloat top = MIN(NSMaxY(visible), NSMinY(anchor)) - 5;
-    [_panel setFrameTopLeftPoint:NSMakePoint(round(x), round(MAX(top, NSMinY(visible) + size.height + 4)))];
-    [_dashboard goLive];
-    [_panel makeKeyAndOrderFront:nil];
-    [_panel makeFirstResponder:_dashboard];
+    pulse_toggle_panel(PURef(_item.button), PURef(_panel), PURef(_dashboard));
+    PUCheckAppKit();
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification {
@@ -179,20 +167,10 @@
     _item.button.imagePosition = NSImageLeft;
     _item.button.font = PUDigits(12, NSFontWeightSemibold);
     _item.button.image = PUStatusTrace(_timeline.live);
-    _item.button.title = @" —";
-    _item.button.target = self;
-    _item.button.action = @selector(toggle:);
     [_item.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
     _menu = [NSMenu new];
-    _loginItem = [_menu addItemWithTitle:@"Open at Login" action:@selector(toggleLogin:) keyEquivalent:@""];
-    _loginItem.target = self;
-    _loginSettings = [_menu addItemWithTitle:@"Login Items Settings…" action:@selector(openLoginSettings:) keyEquivalent:@""];
-    _loginSettings.target = self;
-    _dockerItem = [_menu addItemWithTitle:@"Monitor Local Docker" action:@selector(toggleDocker:) keyEquivalent:@""];
-    _dockerItem.target = self;
-    _dockerItem.state = _sampler.monitorDocker ? NSControlStateValueOn : NSControlStateValueOff;
-    [_menu addItem:NSMenuItem.separatorItem];
-    [_menu addItemWithTitle:@"Quit Pulse" action:@selector(terminate:) keyEquivalent:@"q"];
+    _items = pulse_menu(PURef(_menu), PURef(_item.button), PURef(self));
+    PUCheckAppKit();
 
     _dashboard = [[PUDashboard alloc] initWithTimeline:_timeline];
     __weak Pulse *weakSelf = self;

@@ -100,6 +100,10 @@ priv fn nearest(history: [Sample], time: f64) -> u64 {
 
 @export("pulse_value")
 pub fn value(sample: Sample, metric: u32) -> f64 {
+    metric_value(sample, metric)
+}
+
+priv fn metric_value(sample: Sample, metric: u32) -> f64 {
     match metric {
         0 => sample.cpu
         1 => sample.memory
@@ -109,13 +113,38 @@ pub fn value(sample: Sample, metric: u32) -> f64 {
     }
 }
 
+@repr(C) @derive(Copy)
+pub struct ChartPoint { pub time: f64, pub value: f64 }
+
+@repr(C) @derive(Copy)
+pub struct Plot { pub count: u64, pub low: f64, pub high: f64 }
+
+// Cross the native boundary once per trace. Keep missing readings in the
+// output to break the path, but exclude them from the scale.
+@export("pulse_plot")
+pub fn plot(history: [Sample], metric: u32, since: f64, until: f64, mut points: [ChartPoint]) -> Plot {
+    let result = Plot { count: 0, low: -1.0, high: 0.0 }
+    if points.len() < history.len() { return result }
+    for sample in history {
+        if sample.time < since { continue }
+        if sample.time > until { break }
+        let v = metric_value(sample, metric)
+        points[result.count] = ChartPoint { time: sample.time, value: v }
+        result.count += 1
+        if v < 0.0 { continue }
+        if result.low < 0.0 || v < result.low { result.low = v }
+        if v > result.high { result.high = v }
+    }
+    result
+}
+
 // In a dense view, several seconds can occupy one display point. Resolve
 // those ties by height, preserving the nearest timestamp on flat sections.
 @export("pulse_pick")
 pub fn pick(history: [Sample], metric: u32, time: f64, target: f64, radius: f64) -> u64 {
     let best = nearest(history, time)
     if best == history.len() || radius <= 0.5 { return best }
-    let v = value(history[best], metric)
+    let v = metric_value(history[best], metric)
     if v < 0.0 { return best }
     let distance = (v - target) * (v - target)
     // At 15 minutes a pixel can cover a break in the series. Only use
@@ -127,7 +156,7 @@ pub fn pick(history: [Sample], metric: u32, time: f64, target: f64, radius: f64)
         if history[i].time < anchor - 1.5 || history[i].time > anchor + 1.5 { continue }
         if history[i].time < time - radius { continue }
         if history[i].time > time + radius { break }
-        let candidate = value(history[i], metric)
+        let candidate = metric_value(history[i], metric)
         if candidate < 0.0 { continue }
         let d = (candidate - target) * (candidate - target)
         if d < distance {
@@ -144,7 +173,7 @@ pub fn peak(history: [Sample], metric: u32, since: f64, until: f64) -> u64 {
     let best = history.len()
     let highest: f64 = 0.0
     for i in 0..history.len() {
-        let v = value(history[i], metric)
+        let v = metric_value(history[i], metric)
         if history[i].time > until { break }
         if history[i].time >= since && v >= highest {
             highest = v
@@ -222,4 +251,18 @@ test "a narrow spike stays selectable in a dense view without filling in a gap" 
     let gap = [point(1.0, 10.0), point(3.0, 90.0)]
     assert pick(gap, 0, 1.6, 90.0, 1.5) == 0
     assert pick(gap, 0, 2.4, 10.0, 1.5) == 1
+}
+
+test "plot keeps window edges, time gaps and missing values out of the scale" {
+    let h = [point(0.0, 98.0), point(1.0, 22.0), point(2.0, -1.0), point(6.0, 0.0), point(7.0, 99.0)]
+    let points = [ChartPoint { time: 0.0, value: 0.0 } for _ in 0..5]
+    let cpu = plot(h, 0, 1.0, 6.0, mut points)
+    assert cpu.count == 3 && cpu.low == 0.0 && cpu.high == 22.0
+    assert points[0].time == 1.0 && points[1].value < 0.0 && points[2].time == 6.0
+    let gpu = plot(h, 2, 0.0, 7.0, mut points)
+    assert gpu.count == 5 && gpu.low < 0.0 && gpu.high == 0.0
+    let net = plot(h, 3, 0.0, 7.0, mut points)
+    assert net.low == 30.0 && net.high == 30.0 && points[4].value == 30.0
+    assert plot(h, 1, 8.0, 9.0, mut points).count == 0
+    assert plot(h, 0, 0.0, 7.0, mut points[0..2]).count == 0
 }

@@ -441,7 +441,7 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
 @end
 
 @implementation PUHistory {
-    pulse_Sample _samples[PUHistorySeconds + 2];
+    pulse_Sample _samples[PUHistoryCapacity];
     NSMutableArray<PUFrame *> *_frames;
 }
 - (instancetype)init {

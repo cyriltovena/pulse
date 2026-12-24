@@ -7,7 +7,7 @@
 
 typedef NS_ENUM(uint32_t, PUMetric) { PUCPU, PUMemory, PUGPU, PUNetwork, PUMetricCount };
 
-enum { PUHistorySeconds = 15 * 60 };
+enum { PUHistorySeconds = 15 * 60, PUHistoryCapacity = PUHistorySeconds + 2 };
 static const double PUGapSeconds = 1.5;
 
 @interface PUProcess : NSObject

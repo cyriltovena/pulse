@@ -1,12 +1,29 @@
 Package {
     name: "pulse"
-    toolchain: "0.0.20"
+    toolchain: "0.0.22"
     ffi: Ffi {
         symbols: [
             "pulse_update", "pulse_rate", "pulse_append",
-            "pulse_value", "pulse_pick", "pulse_peak", "pulse_processes", "pulse_rank",
+            "pulse_value", "pulse_plot", "pulse_pick", "pulse_peak", "pulse_processes", "pulse_rank",
             "pulse_container_cpu", "pulse_container_ids", "pulse_beat", "pulse_gpu_time",
-            "pulse_net_counter", "pulse_traffic"
+            "pulse_net_counter", "pulse_traffic",
+            "NSString", "stringWithUTF8String:", "sel_registerName", "setTarget:", "setAction:",
+            "setTitle:", "setHidden:", "NSMenuItem", "separatorItem", "addItem:",
+            "addItemWithTitle:action:keyEquivalent:", "setState:",
+            "popUpMenuPositioningItem:atLocation:inView:", "bounds", "window", "convertRect:toView:",
+            "convertRectToScreen:", "screen", "NSScreen", "mainScreen", "visibleFrame",
+            "sizeForAvailableHeight:", "setContentSize:", "setFrameTopLeftPoint:", "isVisible",
+            "orderOut:", "goLive", "makeKeyAndOrderFront:", "makeFirstResponder:", "pulse_menu",
+            "pulse_menu_state", "pulse_popup", "pulse_toggle_panel",
+            "PUButton", "PUMetricButton", "alloc", "initWithFrame:", "addSubview:", "objc_release",
+            "setFrame:", "setTag:", "tag", "setSymbol:", "setSelected:", "setTint:", "setTimeline:",
+            "setNeedsDisplay:", "setAccessibilityLabel:", "setAccessibilityHelp:",
+            "setAccessibilityValue:", "setAccessibilitySelected:", "PUColor", "PUAccent", "PULabel",
+            "PUValue", "pulse_toolbar", "pulse_pin", "pulse_refresh_toolbar",
+            "NSColor", "whiteColor",
+            "pulse_select_metric", "pulse_sort", "stringByAppendingString:", "isEqualToString:",
+            "placeholderString", "setPlaceholderString:", "pulse_filters", "pulse_refresh_filters",
+            "title"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

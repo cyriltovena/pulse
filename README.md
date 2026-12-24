@@ -36,13 +36,13 @@ Click the red trace in the menu bar. Select **… → Open at Login** to start P
 
 ### Release archive
 
-Download the archive and its checksum from the same release. For version 0.1.0, use an empty folder and run these commands there.
+Download the archive and its checksum from the same release. For version 0.1.1, use an empty folder and run these commands there.
 
 ```sh
-shasum -a 256 -c pulse-0.1.0-macos-arm64.tar.gz.sha256 &&
-tar -xzf pulse-0.1.0-macos-arm64.tar.gz &&
-codesign --verify --deep --strict pulse-0.1.0-macos-arm64/Pulse.app &&
-open "$PWD/pulse-0.1.0-macos-arm64/Pulse.app"
+shasum -a 256 -c pulse-0.1.1-macos-arm64.tar.gz.sha256 &&
+tar -xzf pulse-0.1.1-macos-arm64.tar.gz &&
+codesign --verify --deep --strict pulse-0.1.1-macos-arm64/Pulse.app &&
+open "$PWD/pulse-0.1.1-macos-arm64/Pulse.app"
 ```
 
 The app has an ad hoc signature and no Apple notarization. The checksum verifies the download against the release. The signature checks bundle integrity. Neither establishes a verified developer identity. If macOS blocks launch, you can build from source. Keep the app in its own folder. To remove it, turn off **Open at Login**, quit Pulse and delete that folder.
@@ -101,7 +101,7 @@ History stays in memory. An inspected view holds its snapshot until you return t
 
 ## Build and test
 
-Use a logged-in Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.20](https://github.com/anomalyco/blood/releases/tag/v0.0.20). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
+Use a logged-in Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
 
 ```sh
 make test
@@ -115,7 +115,9 @@ The local app is `build/Pulse.app`. Quit it before you reopen a new build.
 - `make capture` records native test views in `build/` after about 32 seconds. **These captures contain real process names, IDs and open ports.** Review them before sharing.
 - `make release` runs the tests and creates a versioned archive and SHA-256 checksum in `dist/`. It verifies the extracted bundle, architecture, signature, version and sample command.
 
-AppKit draws the panel with native glass on macOS 26 and later when built with a compatible SDK. Earlier versions use a visual effect view. A serial worker reads Mach, process, network and IOKit counters about once per second. Blood computes deltas, time windows, selections, peaks, ancestry and rankings. It uses `std.slice.sort_by_key` for sorting and `std.json.Cursor` to extract container IDs.
+Blood calls AppKit directly through `@objc` and `@objc_class`. It builds the menu, toolbar, metric cards and filter buttons, positions the panel and selects the sort order. Objective-C owns the windows and views, receives system events and draws the charts. The panel uses native glass on macOS 26 and later with a compatible SDK and a visual effect view on earlier systems.
+
+A serial worker reads Mach, process, network and IOKit counters about once per second. Blood computes deltas, time windows, selections, peaks, ancestry and rankings. It prepares each visible chart series and its scale in one call, including gaps. It uses `std.slice.sort_by_key` for sorting and `std.json.Cursor` to extract container IDs.
 
 Metal renders the 3D heart and liquid surface at build time. Blood’s `motion` curves control the beat and recoil. Core Animation interpolates between samples. The heart responds to the selected activity, with CPU as the source in Memory. History and Reduce Motion disable the animation. There is no continuous render loop.
 

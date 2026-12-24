@@ -1,0 +1,33 @@
+namespace pulse
+
+// AppKit calls run on the main thread. A handle borrows its object from the
+// native owner (window, menu or superview) or the current autorelease pool.
+@repr(transparent) @derive(Copy)
+pub struct Object { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+priv struct Selector { priv raw: u64 }
+
+// On arm64, AppKit passes NSRect, NSPoint and NSSize by value.
+@repr(C) @derive(Copy)
+priv struct Rect { x: f64, y: f64, width: f64, height: f64 }
+
+priv fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect { x, y, width, height }
+}
+
+priv extern service AppKit {
+    @objc_class("NSString") fn string() -> Object
+    @objc("stringWithUTF8String:") fn utf8(cls: Object, text: std.ffi.CStr) -> Object
+    fn selector(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    @objc("setTarget:") fn target(control: Object, target: Object)
+    @objc("setAction:") fn action(control: Object, action: Selector)
+    @objc("title") fn read_title(control: Object) -> Object
+    @objc("isEqualToString:") fn equal(string: Object, other: Object) -> bool
+    @objc("setTitle:") fn title(control: Object, text: Object)
+    @objc("setHidden:") fn hidden(view: Object, hidden: bool)
+}
+
+priv fn text(s: std.ffi.CStr) -> Object needs { AppKit } {
+    AppKit.utf8(AppKit.string(), s)
+}

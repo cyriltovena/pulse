@@ -1,5 +1,6 @@
 #import "Dashboard.h"
 
+#import "AppKitBridge.h"
 #import "Cores.h"
 #import "ProcessView.h"
 #import "Rows.h"
@@ -21,11 +22,17 @@
 @interface PUDashboard () <NSSearchFieldDelegate>
 @end
 
+static PUButton *control(pulse_Object *button) {
+    return (__bridge PUButton *)button;
+}
+
 @implementation PUDashboard {
-    PUButton *_metrics[PUMetricCount], *_ranges[3], *_live, *_pin, *_peak;
-    PUButton *_scopes[PUScopeCount], *_cpu, *_secondary, *_startDocker;
+    pulse_Toolbar _toolbar;
+    pulse_Filters _filters;
+    pulse_ListState _list;
+    pulse_ListView _shown;
+    PUButton *_peak, *_hardware, *_startDocker;
     PUHeart *_heart;
-    PUButton *_hardware, *_traffic, *_ports;
     PUCoreView *_cores;
     PUGPUView *_gpu;
     PUProcessView *_process;
@@ -35,16 +42,13 @@
     PUStopPanel *_stopPanel;
     NSString *_notice;
     double _noticeUntil;
-    PUScope _scope, _lastProcessScope, _lastNetworkScope;
-    PUMetric _sort;
-    BOOL _ascending, _portDescending, _trafficAscending;
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (NSArray *)accessibilityChildren {
     return _stopPanel && !_stopPanel.hidden ? @[_stopPanel] : super.accessibilityChildren;
 }
-- (BOOL)pinned { return _pin.selected; }
+- (BOOL)pinned { return control(_toolbar.pin).selected; }
 
 - (void)showNotice:(NSString *)message {
     _notice = message;
@@ -58,16 +62,13 @@
     });
 }
 
-- (void)configure:(PUButton *)b label:(NSString *)label action:(SEL)action {
+- (PUButton *)button:(NSRect)frame title:(NSString *)title label:(NSString *)label action:(SEL)action {
+    PUButton *b = [[PUButton alloc] initWithFrame:frame];
+    b.title = title;
     b.target = self;
     b.action = action;
     b.accessibilityLabel = label;
     [self addSubview:b];
-}
-- (PUButton *)button:(NSRect)frame title:(NSString *)title label:(NSString *)label action:(SEL)action {
-    PUButton *b = [[PUButton alloc] initWithFrame:frame];
-    b.title = title;
-    [self configure:b label:label action:action];
     return b;
 }
 - (instancetype)initWithTimeline:(PUTimeline *)timeline {
@@ -80,30 +81,8 @@
     _heart = [[PUHeart alloc] initWithFrame:NSMakeRect(14, 11, 34, 34)];
     _heart.wantsLayer = YES;
     [self addSubview:_heart];
-    _live = [self button:NSMakeRect(112, 16, 62, 25) title:@"Live" label:@"Current sample" action:@selector(goLive)];
-    for (NSInteger i = 0; i < 3; i++) {
-        NSInteger minutes = ((NSInteger[]){1, 5, 15})[i];
-        _ranges[i] = [self button:NSMakeRect(251 + i * 40, 16, 40, 25)
-                           title:[NSString stringWithFormat:@"%ldm", minutes]
-                           label:[NSString stringWithFormat:@"Show up to %ld min", minutes] action:@selector(changeRange:)];
-        _ranges[i].tag = minutes * 60;
-    }
-    _pin = [self button:NSMakeRect(382, 14, 30, 29) title:@"" label:@"Keep Pulse open" action:@selector(pin:)];
-    _pin.symbol = @"pin";
-    PUButton *menu = [self button:NSMakeRect(416, 14, 30, 29) title:@"" label:@"Pulse menu" action:@selector(menu:)];
-    menu.symbol = @"ellipsis.circle";
-
-    NSArray *tips = @[@"CPU use across all cores", @"Estimated memory in use, excluding file cache",
-                      @"GPU activity and measured process GPU time",
-                      @"Total Wi-Fi and Ethernet traffic. Select for measured app rates and open ports."];
-    for (NSUInteger i = 0; i < PUMetricCount; i++) {
-        PUMetricButton *b = [[PUMetricButton alloc] initWithFrame:NSMakeRect(14 + i * 110, 58, 106, 95)];
-        b.tag = i;
-        b.timeline = timeline;
-        [self configure:b label:PULabel((PUMetric)i) action:@selector(changeMetric:)];
-        b.accessibilityHelp = tips[i];
-        _metrics[i] = b;
-    }
+    _toolbar = pulse_toolbar(PURef(self), PURef(timeline));
+    PUCheckAppKit();
     _chart = [[PUChart alloc] initWithFrame:NSMakeRect(18, 161, 428, 168)];
     _chart.timeline = timeline;
     __weak PUDashboard *weakSelf = self;
@@ -129,29 +108,8 @@
     _detailScroll.documentView = _cores;
     _detailScroll.hidden = YES;
     [self addSubview:_detailScroll];
-    _lastNetworkScope = PUTrafficApps;
-    _traffic = [self button:NSMakeRect(19, 383, 71, 24) title:@"Traffic" label:@"Network traffic"
-                     action:@selector(changeNetworkView:)];
-    _ports = [self button:NSMakeRect(90, 383, 61, 24) title:@"Ports" label:@"Open ports"
-                   action:@selector(changeNetworkView:)];
-    NSArray *titles = @[@"All", @"Agents", @"Tree", @"Docker", @"All", @"TCP", @"UDP", @"All", @"Active", @"Agents",
-                        @"Apps", @"Processes"];
-    NSArray *labels = @[@"Top visible processes", @"Coding agents and their visible child processes",
-                        @"Top processes with their visible parents", @"Local Docker containers",
-                        @"TCP listeners and bound UDP ports", @"TCP listeners", @"Bound UDP ports",
-                        @"All GPU processes", @"Processes with GPU activity", @"Coding agents with GPU clients",
-                        @"Traffic by app", @"Traffic by process"];
-    CGFloat edges[] = {179, 225, 311, 368, 444};
-    for (NSInteger i = 0; i < PUScopeCount; i++) {
-        NSRect box;
-        if (PUIsTrafficScope(i)) box = NSMakeRect(239 + (i - PUTrafficApps) * 102, 383, 102, 24);
-        else if (PUIsPortScope(i)) box = NSMakeRect(239 + (i - PUPorts) * 68, 383, 68, 24);
-        else if (PUIsGPUScope(i)) box = NSMakeRect(179 + (i - PUGPUAll) * 88, 383, 88, 24);
-        else box = NSMakeRect(edges[i], 383, edges[i+1] - edges[i], 24);
-        _scopes[i] = [self button:box
-                            title:titles[i] label:labels[i] action:@selector(changeFilter:)];
-        _scopes[i].tag = i;
-    }
+    _list.last_network = PUTrafficApps;
+    _shown.state.scope = -1; // No filter group is visible before the first refresh.
     _search = [[PUFilterField alloc] initWithFrame:NSMakeRect(18, 414, 192, 24)];
     _search.controlSize = NSControlSizeSmall;
     _search.textColor = NSColor.whiteColor;
@@ -160,13 +118,8 @@
     _search.focusRingType = NSFocusRingTypeNone;
     _search.sendsSearchStringImmediately = YES;
     _search.maximumRecents = 0;
-    _search.placeholderString = @"Name or PID";
-    _search.accessibilityLabel = @"Filter the current list";
-    [self addSubview:_search];
-    _cpu = [self button:NSMakeRect(273, 414, 69, 24) title:@"CPU" label:@"Sort by share of the entire CPU"
-                  action:@selector(sort:)];
-    _secondary = [self button:NSMakeRect(354, 414, 71, 24) title:@"Memory" label:@"Sort by physical footprint"
-                     action:@selector(sort:)];
+    _filters = pulse_filters(PURef(self), PURef(_search));
+    PUCheckAppKit();
     _table = [[PUProcessTable alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
     _table.requestStop = ^(PUProcess *process) { [weakSelf reviewStop:process]; };
     _process.requestStop = _table.requestStop;
@@ -203,10 +156,11 @@
     [_timeline step:0];
     [_chart refresh:NO];
     [_heart beat:0];
-    _live.title = @"Review";
-    _live.symbol = @"pause.fill";
-    _live.frame = NSMakeRect(112, 16, 82, 25);
-    _live.tint = NSColor.whiteColor;
+    PUButton *live = control(_toolbar.live);
+    live.title = @"Review";
+    live.symbol = @"pause.fill";
+    live.frame = NSMakeRect(112, 16, 82, 25);
+    live.tint = NSColor.whiteColor;
     self.needsDisplay = YES;
     [_stopPanel present:process];
 }
@@ -227,22 +181,11 @@
 - (void)refresh:(BOOL)animated {
     if (!_stopPanel.hidden) return;
     PUFrame *frame = _timeline.frame;
-    pulse_Sample s = frame.sample;
+    pulse_Sample s = frame ? frame.sample : (pulse_Sample){.cpu = -1, .memory = -1, .gpu = -1, .up = -1, .down = -1};
     BOOL back = _timeline.inspecting;
-    _live.title = back ? @"Back to live" : @"Live";
-    _live.symbol = back ? @"play.fill" : @"circle.fill";
-    _live.frame = NSMakeRect(112, 16, back ? 111 : 62, 25);
-    _live.tint = back ? NSColor.whiteColor : PUColor(0xff97a3);
-    _live.accessibilityHelp = back ? @"Return to live data (Space)" : @"Live data";
-    _live.accessibilityLabel = _live.title;
-    for (int i = 0; i < 3; i++) _ranges[i].selected = _ranges[i].tag == _timeline.range;
-    for (uint32_t i = 0; i < PUMetricCount; i++) {
-        NSString *value = PUValue(i, frame ? pulse_value(&s, i) : -1);
-        _metrics[i].accessibilityValue = value;
-        _metrics[i].accessibilitySelected = i == _timeline.metric;
-        _metrics[i].needsDisplay = YES;
-    }
     PUMetric metric = _timeline.metric;
+    pulse_refresh_toolbar(&_toolbar, &s, metric, _timeline.range, back);
+    PUCheckAppKit();
     animated = animated && !back && (self.window.occlusionState & NSWindowOcclusionStateVisible) &&
                !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     // Memory is a level, not a rate. Keep the CPU beat in that view.
@@ -274,17 +217,9 @@
     _hardware.tint = gpu ? PUAccent(PUGPU) : PUColor(0xff9aa7);
     _hardware.accessibilityLabel = _hardware.selected ? @"Show process list" : gpu ? @"Show GPU details" : @"Show CPU cores";
     _detailScroll.hidden = !detail;
-    _cpu.hidden = _secondary.hidden = _search.hidden = detail;
-    BOOL network = metric == PUNetwork;
-    BOOL ports = PUIsPortScope(_scope), traffic = PUIsTrafficScope(_scope);
-    _traffic.hidden = _ports.hidden = detail || !network;
-    _traffic.selected = traffic;
-    _ports.selected = ports;
-    _traffic.tint = traffic ? PUAccent(PUNetwork) : nil;
-    _ports.tint = ports ? PUAccent(PUNetwork) : nil;
-    for (NSInteger i = 0; i < PUScopeCount; i++)
-        _scopes[i].hidden = detail || PUIsPortScope(i) != ports || PUIsTrafficScope(i) != traffic ||
-            PUIsGPUScope(i) != gpu;
+    pulse_ListView listView = {.state = _list, .inspecting = back, .detail = detail};
+    pulse_ListOrder order = pulse_refresh_filters(&_filters, &_shown, &listView);
+    PUCheckAppKit();
     self.needsDisplay = YES;
     [_chart refresh:animated];
     if (detail) {
@@ -294,54 +229,12 @@
         else [_cores refresh];
         return;
     }
-    _scopes[PUAgents].title = frame.agents ? [NSString stringWithFormat:@"Agents %lu", frame.agents] : @"Agents";
-    for (NSInteger i = 0; i < PUScopeCount; i++) _scopes[i].selected = _scope == i;
-    NSString *placeholder = ports ? @"Port, app or PID" : _scope == PUDocker ? @"Name or ID" :
-        traffic || gpu ? @"App or PID" : @"Name or PID";
-    if (![_search.placeholderString isEqual:placeholder]) _search.placeholderString = placeholder;
-    CGFloat actionSpace = !back && _scope != PUDocker ? 19 : 0;
-    _cpu.frame = NSMakeRect(273 - actionSpace / 2, 414, 69, 24);
-    _secondary.frame = NSMakeRect((gpu ? 345 : 354) - actionSpace, 414, gpu ? 82 : 71, 24);
-    NSString *direction = _ascending ? @" ↑" : @" ↓";
-    NSString *cpuLabel = _scope == PUDocker ? @"vCPU" : @"CPU";
-    _cpu.title = _sort == PUCPU ? [cpuLabel stringByAppendingString:direction] : cpuLabel;
-    _cpu.accessibilityLabel = _scope == PUDocker ?
-        @"Sort by CPU use relative to one guest core" : @"Sort by share of the entire CPU";
-    _secondary.accessibilityLabel = gpu ? @"Sort by GPU time per second" :
-        _scope == PUDocker ? @"Sort by guest memory less inactive file cache when available" : @"Sort by physical footprint";
-    NSString *secondary = gpu ? @"GPU time" : @"Memory";
-    _secondary.title = _sort == PUCPU ? secondary : [secondary stringByAppendingString:direction];
-    _cpu.accessibilityValue = _sort == PUCPU ? (_ascending ? @"Ascending" : @"Descending") : nil;
-    _secondary.accessibilityValue = _sort == PUCPU ? nil : (_ascending ? @"Ascending" : @"Descending");
-    _secondary.tint = _sort == PUCPU ? nil : PUAccent(_sort);
-    _cpu.tint = _sort == PUCPU ? PUColor(0xff8493) : nil;
-    _secondary.hidden = ports;
-    if (traffic) {
-        BOOL upload = _table.sortUpload;
-        BOOL actions = _scope == PUTrafficProcesses && !back;
-        _cpu.frame = NSMakeRect(actions ? 247 : 272, 414, 80, 24);
-        _secondary.frame = NSMakeRect(actions ? 327 : 360, 414, 75, 24);
-        NSString *arrow = _trafficAscending ? @" ↑" : @" ↓";
-        NSString *order = _trafficAscending ? @"Ascending" : @"Descending";
-        _cpu.title = upload ? @"Down" : [@"Down" stringByAppendingString:arrow];
-        _secondary.title = upload ? [@"Up" stringByAppendingString:arrow] : @"Up";
-        _cpu.accessibilityLabel = @"Sort by download rate";
-        _secondary.accessibilityLabel = @"Sort by upload rate";
-        _cpu.accessibilityValue = upload ? nil : order;
-        _secondary.accessibilityValue = upload ? order : nil;
-        _cpu.tint = upload ? nil : PUAccent(PUNetwork);
-        _secondary.tint = upload ? PUAccent(PUNetwork) : nil;
-    } else if (ports) {
-        _cpu.title = _portDescending ? @"Port ↓" : @"Port ↑";
-        _cpu.accessibilityLabel = @"Sort by port number";
-        _cpu.accessibilityValue = _portDescending ? @"Descending" : @"Ascending";
-        _cpu.tint = PUAccent(PUNetwork);
-    }
-    [_table showFrame:frame scope:_scope sortBy:traffic ? PUNetwork : _sort
-            ascending:ports ? !_portDescending : traffic ? _trafficAscending : _ascending
-                 live:!back animated:animated];
+    control(_filters.scopes[PUAgents]).title = frame.agents ?
+        [NSString stringWithFormat:@"Agents %lu", frame.agents] : @"Agents";
+    _table.sortUpload = _list.upload;
+    [_table showFrame:frame scope:_list.scope sortBy:order.metric ascending:order.ascending live:!back animated:animated];
     _scroll.hidden = !_table.numberOfRows;
-    _startDocker.hidden = _scope != PUDocker || back || !frame || frame.monitoringDocker;
+    _startDocker.hidden = _list.scope != PUDocker || back || !frame || frame.monitoringDocker;
 }
 
 - (void)drawRect:(NSRect)dirty {
@@ -369,7 +262,7 @@
                                                    endingColor:[PUAccent(PUCPU) colorWithAlphaComponent:0]];
     [glow drawFromCenter:NSMakePoint(31, 28) radius:0 toCenter:NSMakePoint(31, 28) radius:25 options:0];
     PUText(@"Pulse", NSMakeRect(50, 11, 64, 34), PUFont(20, NSFontWeightBold), NSColor.whiteColor, NSTextAlignmentLeft);
-    PURound(_live.frame, 9, _timeline.inspecting ? PUColor(0xd52846) : [PUAccent(PUCPU) colorWithAlphaComponent:.1]);
+    PURound(control(_toolbar.live).frame, 9, _timeline.inspecting ? PUColor(0xd52846) : [PUAccent(PUCPU) colorWithAlphaComponent:.1]);
     if (_peak.enabled) PURound(_peak.frame, 8, [PUAccent(_timeline.metric) colorWithAlphaComponent:.10]);
     PURound(NSMakeRect(248, 13, 126, 31), 10, [NSColor.blackColor colorWithAlphaComponent:.21]);
     if (_detailScroll.hidden) {
@@ -425,30 +318,30 @@
     NSString *hint = _timeline.locked ? @"← →  Step     Space  Live" :
                      _timeline.inspecting ? @"Click to hold this sample" :
                      _detailScroll.hidden ? @"Drag the chart  ·  Click a row" : @"Drag to inspect a sample";
-    if (_detailScroll.hidden && !_timeline.inspecting && PUIsPortScope(_scope)) hint = @"TCP listeners  ·  Bound UDP";
-    if (_detailScroll.hidden && !_timeline.inspecting && PUIsTrafficScope(_scope)) hint = @"External TCP + UDP";
-    if (_detailScroll.hidden && !_timeline.inspecting && PUIsGPUScope(_scope)) hint = @"GPU time per second";
-    if (_detailScroll.hidden && _scope == PUDocker) hint = @"100% = 1 guest core";
+    if (_detailScroll.hidden && !_timeline.inspecting && PUIsPortScope(_list.scope)) hint = @"TCP listeners  ·  Bound UDP";
+    if (_detailScroll.hidden && !_timeline.inspecting && PUIsTrafficScope(_list.scope)) hint = @"External TCP + UDP";
+    if (_detailScroll.hidden && !_timeline.inspecting && PUIsGPUScope(_list.scope)) hint = @"GPU time per second";
+    if (_detailScroll.hidden && _list.scope == PUDocker) hint = @"100% = 1 guest core";
     PUSymbol(_timeline.locked ? @"pause.circle" : @"cursorarrow.motionlines",
              NSMakeRect(20, footer + 11, 14, 14), dim);
     PUText(hint, NSMakeRect(41, footer + 5, 210, 26), PUFont(11.5, NSFontWeightMedium), dim, NSTextAlignmentLeft);
     NSString *coverage = frame.total ? [NSString stringWithFormat:@"%lu of %lu processes visible",
                                        frame.visible, frame.total] : @"No process data";
-    if (PUIsPortScope(_scope)) coverage = frame.sockets ?
+    if (PUIsPortScope(_list.scope)) coverage = frame.sockets ?
         [NSString stringWithFormat:@"%ld %@  ·  %lu of %lu checked", _table.numberOfRows,
             _table.numberOfRows == 1 ? @"port" : @"ports",
             frame.sockets.checked, frame.total] : @"No port data";
-    if (PUIsTrafficScope(_scope)) {
-        NSString *unit = _scope == PUTrafficApps ? (_table.numberOfRows == 1 ? @"app" : @"apps") :
+    if (PUIsTrafficScope(_list.scope)) {
+        NSString *unit = _list.scope == PUTrafficApps ? (_table.numberOfRows == 1 ? @"app" : @"apps") :
             (_table.numberOfRows == 1 ? @"process" : @"processes");
         coverage = [NSString stringWithFormat:@"%ld %@  ·  %lu measured %@", _table.numberOfRows, unit,
                     frame.traffic.count, frame.traffic.count == 1 ? @"PID" : @"PIDs"];
     }
-    if (_scope == PUTree) coverage = @"Branches sorted by use";
-    if (_scope == PUDocker) coverage = frame.docker ?
+    if (_list.scope == PUTree) coverage = @"Branches sorted by use";
+    if (_list.scope == PUDocker) coverage = frame.docker ?
         [NSString stringWithFormat:@"%lu of %lu containers", frame.docker.rows.count, frame.docker.listed] :
         @"No container data";
-    if (PUIsGPUScope(_scope)) coverage = frame.graphics.owners.count ?
+    if (PUIsGPUScope(_list.scope)) coverage = frame.graphics.owners.count ?
         [NSString stringWithFormat:@"%ld of %lu GPU processes", _table.numberOfRows, frame.graphics.owners.count] :
         @"No GPU process data";
     if (_hardware.selected) coverage = _timeline.metric == PUGPU ? @"Stages can overlap" : @"Click a core for details";
@@ -459,18 +352,18 @@
     pulse_Sample s = frame.sample;
     BOOL network = _timeline.metric == PUNetwork;
     if (!network) {
-        NSString *heading = PUIsGPUScope(_scope) ? @"GPU tasks" :
-                            @[@"Processes", @"Agent tasks", @"Process tree", @"Containers"][_scope];
+        NSString *heading = PUIsGPUScope(_list.scope) ? @"GPU tasks" :
+                            @[@"Processes", @"Agent tasks", @"Process tree", @"Containers"][_list.scope];
         PUText(heading, NSMakeRect(19, 379, 94, 32), PUFont(14.5, NSFontWeightSemibold),
                NSColor.whiteColor, NSTextAlignmentLeft);
     }
     PUText(frame ? PUClock(s.wall) : @"—", NSMakeRect(network ? 161 : 107, 382, 62, 27),
            PUDigits(11.5, NSFontWeightMedium), _timeline.inspecting ? PUColor(0xff8e9b) : dim, NSTextAlignmentRight);
-    if (PUIsPortScope(_scope))
-        PUText(@"Binding", _secondary.frame, PUFont(12, NSFontWeightMedium), dim, NSTextAlignmentCenter);
-    BOOL actions = !_timeline.inspecting && _scope != PUDocker && _scope != PUTrafficApps;
-    CGFloat idRight = PUIsTrafficScope(_scope) ? (actions ? 246 : 262) : actions ? 258 : 267;
-    PUText(_scope == PUDocker ? @"ID" : _scope == PUTrafficApps ? @"Tasks" : @"PID",
+    if (PUIsPortScope(_list.scope))
+        PUText(@"Binding", control(_filters.secondary).frame, PUFont(12, NSFontWeightMedium), dim, NSTextAlignmentCenter);
+    BOOL actions = !_timeline.inspecting && _list.scope != PUDocker && _list.scope != PUTrafficApps;
+    CGFloat idRight = PUIsTrafficScope(_list.scope) ? (actions ? 246 : 262) : actions ? 258 : 267;
+    PUText(_list.scope == PUDocker ? @"ID" : _list.scope == PUTrafficApps ? @"Tasks" : @"PID",
            NSMakeRect(idRight - 47, 414, 47, 24),
            PUFont(12, NSFontWeightMedium), dim, NSTextAlignmentRight);
     if (!_startDocker.hidden) {
@@ -483,20 +376,20 @@
         NSString *message = !_timeline.history.count ? @"Collecting the first sample…" :
             !frame ? @"No sample at this time" :
             _table.filter.length ? @"No matches in this sample" :
-            PUIsTrafficScope(_scope) ? (_table.trafficBundle ? @"No measured traffic for this app" :
+            PUIsTrafficScope(_list.scope) ? (_table.trafficBundle ? @"No measured traffic for this app" :
                 frame.traffic && !_timeline.inspecting ? @"Waiting for a second network sample…" : @"No app traffic readings for this sample") :
-            PUIsGPUScope(_scope) ? (!frame.graphics.owners.count ? @"No GPU process counters in this sample" :
-                                     _scope == PUGPUAgents ? @"No visible agent with a GPU client" :
+            PUIsGPUScope(_list.scope) ? (!frame.graphics.owners.count ? @"No GPU process counters in this sample" :
+                                     _list.scope == PUGPUAgents ? @"No visible agent with a GPU client" :
                                      @"No measured GPU activity for these processes") :
-            PUIsPortScope(_scope) ? (!frame.sockets.checked ? @"Port data unavailable" :
-                                      _scope == PUTCP ? @"No visible TCP listeners" :
-                                      _scope == PUUDP ? @"No visible bound UDP ports" :
+            PUIsPortScope(_list.scope) ? (!frame.sockets.checked ? @"Port data unavailable" :
+                                      _list.scope == PUTCP ? @"No visible TCP listeners" :
+                                      _list.scope == PUUDP ? @"No visible bound UDP ports" :
                                       @"No visible listeners or bound UDP ports") :
-            _scope == PUDocker ? (!frame.monitoringDocker ? @"Docker monitoring was off at this time" :
+            _list.scope == PUDocker ? (!frame.monitoringDocker ? @"Docker monitoring was off at this time" :
                                    !frame.docker ? @"Local Docker engine unavailable" :
                                    frame.docker.listed ? @"Container statistics unavailable" : @"No containers running") :
             !frame.visible ? @"Process data unavailable" :
-            _scope == PUAgents ? @"No recognized agents at this time" :
+            _list.scope == PUAgents ? @"No recognized agents at this time" :
             frame.attributedCPU < 0 ? @"Process CPU data unavailable" : @"No measured CPU activity";
         PUText(message, _scroll.frame, PUFont(13, NSFontWeightMedium), dim, NSTextAlignmentCenter);
     }
@@ -534,21 +427,14 @@
 }
 - (void)changeMetric:(PUButton *)button {
     PUMetric metric = (PUMetric)button.tag;
-    if ((_timeline.metric == PUNetwork) != (metric == PUNetwork) || (_timeline.metric == PUGPU) != (metric == PUGPU)) {
-        if (PUIsPortScope(_scope) || PUIsTrafficScope(_scope)) _lastNetworkScope = _scope;
-        else if (!PUIsGPUScope(_scope)) _lastProcessScope = _scope;
-        _scope = metric == PUGPU ? PUGPUAll : metric == PUNetwork ? _lastNetworkScope : _lastProcessScope;
-        [self clearSearch];
-    }
+    BOOL resetSearch = pulse_select_metric(&_list, _timeline.metric, metric);
+    PUCheckAppKit();
+    if (resetSearch) [self clearSearch];
     _timeline.metric = metric;
     if (metric != PUCPU && metric != PUGPU) _hardware.selected = NO;
     if (_hardware.selected) {
         _detailScroll.documentView = metric == PUGPU ? (NSView *)_gpu : _cores;
         [_detailScroll.documentView scrollPoint:NSZeroPoint];
-    }
-    if (metric != PUNetwork && _sort != metric) {
-        _ascending = NO;
-        _sort = metric;
     }
     [_chart updateTrackingAreas];
     [self.window invalidateCursorRectsForView:_chart];
@@ -556,9 +442,8 @@
 }
 - (void)changeRange:(PUButton *)button { _timeline.range = button.tag; [self refresh:NO]; }
 - (void)setPinned:(BOOL)pinned {
-    _pin.selected = pinned;
-    _pin.symbol = pinned ? @"pin.fill" : @"pin";
-    _pin.accessibilityLabel = pinned ? @"Unpin Pulse" : @"Keep Pulse open";
+    pulse_pin(&_toolbar, pinned);
+    PUCheckAppKit();
 }
 - (void)pin:(PUButton *)button { self.pinned = !self.pinned; }
 - (void)menu:(PUButton *)button { self.showMenu(button); }
@@ -570,20 +455,20 @@
 }
 - (void)changeNetworkView:(PUButton *)button {
     if (button.selected) return;
-    _scope = button == _ports ? PUPorts : PUTrafficApps;
+    _list.scope = button.tag;
     [self clearSearch];
     [self showTopProcesses];
 }
 - (void)showMembers:(PUProcess *)process {
-    _scope = PUTrafficProcesses;
+    _list.scope = PUTrafficProcesses;
     _table.trafficBundle = process.bundleID;
     _table.filter = @"";
     _search.stringValue = process.appName;
     [self showTopProcesses];
 }
 - (void)changeFilter:(PUButton *)button {
-    if (!PUIsPortScope(_scope)) [self clearSearch];
-    _scope = button.tag;
+    if (!PUIsPortScope(_list.scope)) [self clearSearch];
+    _list.scope = button.tag;
     [self showTopProcesses];
 }
 - (void)controlTextDidChange:(NSNotification *)note {
@@ -592,21 +477,8 @@
     [self showTopProcesses];
 }
 - (void)sort:(PUButton *)button {
-    if (PUIsTrafficScope(_scope)) {
-        BOOL upload = button == _secondary;
-        _trafficAscending = _table.sortUpload == upload && !_trafficAscending;
-        _table.sortUpload = upload;
-        [self showTopProcesses];
-        return;
-    }
-    if (PUIsPortScope(_scope)) {
-        _portDescending = !_portDescending;
-        [self showTopProcesses];
-        return;
-    }
-    PUMetric metric = button == _cpu ? PUCPU : PUIsGPUScope(_scope) ? PUGPU : PUMemory;
-    _ascending = _sort == metric && !_ascending;
-    _sort = metric;
+    pulse_sort(&_list, PURef(button) == _filters.secondary);
+    PUCheckAppKit();
     [self showTopProcesses];
 }
 - (BOOL)handleKey:(NSEvent *)event {

@@ -42,12 +42,25 @@ static void liquidFill(NSRect rect, double start, double period) {
     }
 }
 
+typedef struct {
+    double start, end, range;
+    pulse_Plot bounds;
+    pulse_ChartPoint points[PUHistoryCapacity];
+} PUPlot;
+
+static void project(PUPlot *plot, PUTimeline *timeline, PUMetric metric) {
+    PUHistory *h = timeline.history;
+    plot->start = timeline.start;
+    plot->end = timeline.end;
+    plot->range = timeline.range;
+    plot->bounds = pulse_plot(h.samples, h.count, metric, plot->start, plot->end, plot->points, PUHistoryCapacity);
+}
+
 // End each fill at a missing reading. Cubic handles stay between the two
 // observed values, so the curve never invents a peak or dips below zero.
-static NSBezierPath *trace(PUTimeline *timeline, PUMetric metric, NSRect rect,
+static NSBezierPath *trace(const PUPlot *plot, PUMetric metric, NSRect rect,
                            double low, double high, NSColor *color, BOOL large) {
-    PUHistory *history = timeline.history;
-    double start = timeline.start, end = timeline.end;
+    double start = plot->start, end = plot->end;
     NSBezierPath *line = [NSBezierPath bezierPath];
     NSBezierPath *area = [NSBezierPath bezierPath];
     NSBezierPath *glints = large && metric == PUCPU ? [NSBezierPath bezierPath] : nil;
@@ -60,12 +73,10 @@ static NSBezierPath *trace(PUTimeline *timeline, PUMetric metric, NSRect rect,
     // hundreds of overlapping cubic joins can stall Core Graphics. Draw a
     // thin polyline in short runs, retaining every measurement and gap.
     NSMutableArray<NSBezierPath *> *runs = [NSMutableArray arrayWithObject:line];
-    const pulse_Sample *samples = history.samples;
-    for (NSUInteger i = 0; i < history.count; i++) {
-        const pulse_Sample *s = &samples[i];
-        if (s->time < start) continue;
-        if (s->time > end) break;
-        double v = pulse_value(s, metric);
+    const pulse_ChartPoint *samples = plot->points;
+    for (NSUInteger i = 0; i < plot->bounds.count; i++) {
+        const pulse_ChartPoint *s = &samples[i];
+        double v = s->value;
         if (connected && (v < 0 || s->time - previous > PUGapSeconds)) {
             [area lineToPoint:NSMakePoint(last.x, NSMaxY(rect))];
             [area closePath];
@@ -122,7 +133,7 @@ static NSBezierPath *trace(PUTimeline *timeline, PUMetric metric, NSRect rect,
         [NSGraphicsContext saveGraphicsState];
         [area addClip];
         if (metric == PUCPU) {
-            liquidFill(rect, start, timeline.range);
+            liquidFill(rect, start, plot->range);
             if (!dense) {
                 // Shade into the liquid and keep the ridge on the measured edge.
                 stroke(line, 22, [PUColor(0xee0029) colorWithAlphaComponent:.15]);
@@ -139,8 +150,7 @@ static NSBezierPath *trace(PUTimeline *timeline, PUMetric metric, NSRect rect,
         // One fine rule per observation while there is space between samples.
         if (rect.size.width / (end - start) >= 4) {
             NSBezierPath *ticks = [NSBezierPath bezierPath];
-            for (NSUInteger i = 0; i < history.count; i++) {
-                if (samples[i].time < start || samples[i].time > end) continue;
+            for (NSUInteger i = 0; i < plot->bounds.count; i++) {
                 CGFloat x = xFor(samples[i].time, start, end, rect);
                 [ticks moveToPoint:NSMakePoint(x, NSMinY(rect))];
                 [ticks lineToPoint:NSMakePoint(x, NSMaxY(rect))];
@@ -169,24 +179,11 @@ typedef struct {
     double low, high;
 } PUScale;
 
-static PUScale extent(PUTimeline *timeline, PUMetric metric) {
-    PUHistory *h = timeline.history;
-    double start = timeline.start, end = timeline.end;
-    PUScale scale = {DBL_MAX, 0};
-    for (NSUInteger i = 0; i < h.count; i++) {
-        const pulse_Sample *point = &h.samples[i];
-        if (point->time < start || point->time > end) continue;
-        double v = pulse_value(point, metric);
-        if (v >= 0) { scale.low = MIN(v, scale.low); scale.high = MAX(v, scale.high); }
-    }
-    return scale;
-}
-
-static PUScale axisScale(PUMetric metric, PUScale scale) {
+static PUScale axisScale(PUMetric metric, pulse_Plot scale) {
     double max = scale.high;
     if (metric == PUMemory) {
         const double gib = 1073741824.;
-        if (scale.low == DBL_MAX) return (PUScale){0, NSProcessInfo.processInfo.physicalMemory};
+        if (scale.low < 0) return (PUScale){0, NSProcessInfo.processInfo.physicalMemory};
         double low = MAX(0, floor(scale.low / gib - .2) * gib);
         return (PUScale){low, MAX(low + 2 * gib, ceil(max / gib + .2) * gib)};
     }
@@ -241,20 +238,20 @@ static PUScale axisScale(PUMetric metric, PUScale scale) {
 
     PUHistory *h = _timeline.history;
     NSRect spark = NSMakeRect(11, 67, r.size.width - 22, 17);
-    double start = _timeline.start, end = _timeline.end;
-    PUScale scale = extent(_timeline, metric);
-    double min = scale.low, max = scale.high;
-    if (min == DBL_MAX) {
+    PUPlot plot;
+    project(&plot, _timeline, metric);
+    double min = plot.bounds.low, max = plot.bounds.high;
+    if (min < 0) {
         PUText(h.count > 1 ? @"Unavailable" : @"Sampling…", spark, PUFont(11, NSFontWeightRegular),
                PUColor(0xa6a6b0), NSTextAlignmentLeft);
         return;
     }
     double span = MAX(max - min, metric == PUMemory ? 536870912. : metric == PUNetwork ? 1000 : 20);
     double low = MAX(0, (max + min - span) / 2);
-    trace(_timeline, metric, spark, low, low + span, accent, NO);
+    trace(&plot, metric, spark, low, low + span, accent, NO);
     double value = frame ? pulse_value(&s, metric) : -1;
     if (value >= 0) {
-        NSPoint p = NSMakePoint(xFor(s.time, start, end, spark), yFor(value, low, low + span, spark));
+        NSPoint p = NSMakePoint(xFor(s.time, plot.start, plot.end, spark), yFor(value, low, low + span, spark));
         dot(p, 2.4, accent);
     }
 }
@@ -271,16 +268,24 @@ static PUScale axisScale(PUMetric metric, PUScale scale) {
 
 @interface PUWave : NSView
 @property(nonatomic) PUTimeline *timeline;
-@property(nonatomic) PUScale scale;
+@property(nonatomic, readonly) PUScale scale;
+- (void)updatePlot;
 @property(nonatomic) CAShapeLayer *reflection;
 @end
-@implementation PUWave
+@implementation PUWave {
+    PUPlot _plot;
+}
+- (void)updatePlot {
+    project(&_plot, _timeline, _timeline.metric);
+    _scale = axisScale(_timeline.metric, _plot.bounds);
+    self.needsDisplay = YES;
+}
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirty {
     NSRect rect = NSInsetRect(self.bounds, 0, 5);
     NSColor *color = PUAccent(_timeline.metric);
     // The highlighted edge shares the exact cubic path and gap boundaries.
-    NSBezierPath *edge = trace(_timeline, _timeline.metric, rect, _scale.low, _scale.high, color, YES);
+    NSBezierPath *edge = trace(&_plot, _timeline.metric, rect, _scale.low, _scale.high, color, YES);
     _reflection.path = edge.CGPath;
     NSUInteger peak = _timeline.peak;
     if (peak != NSNotFound) {
@@ -336,7 +341,7 @@ static void advance(CALayer *layer, NSString *key, CGFloat from, CGFloat adjuste
     PUWave *_wave;
     PUTip *_tip;
     CALayer *_echo, *_cursor;
-    double _start, _end;
+    double _start, _end, _range;
     PUMetric _metric;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -389,16 +394,16 @@ static void advance(CALayer *layer, NSString *key, CGFloat from, CGFloat adjuste
     CGFloat previousY = _tip.layer.position.y;
     PUScale oldScale = _wave.scale;
     // During scrubbing only the cursor and readouts change.
-    if (_start != _timeline.start || _end != _timeline.end || metric != _metric || !_wave.timeline) {
+    if (_start != _timeline.start || _end != _timeline.end || _range != _timeline.range || metric != _metric) {
         _start = _timeline.start;
         _end = _timeline.end;
+        _range = _timeline.range;
         _metric = metric;
         _clip.frame = NSInsetRect(rect, 0, -5);
         _wave.frame = _clip.bounds;
         _wave.reflection.frame = _wave.bounds;
         _wave.timeline = _timeline;
-        _wave.scale = axisScale(metric, extent(_timeline, metric));
-        _wave.needsDisplay = YES;
+        [_wave updatePlot];
     }
     PUScale scale = _wave.scale;
     self.needsDisplay = YES;

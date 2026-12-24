@@ -54,6 +54,13 @@ static void testLogin(PUTestPulse *app) {
     assert(index >= 0);
     NSMenuItem *login = [menu itemAtIndex:index];
     NSMenuItem *settings = [menu itemWithTitle:@"Login Items Settings…"];
+    NSMenuItem *docker = [menu itemWithTitle:@"Monitor Local Docker"];
+    NSMenuItem *quit = [menu itemWithTitle:@"Quit Pulse"];
+    assert(menu.numberOfItems == 5 && [menu itemAtIndex:3].isSeparatorItem);
+    assert(login.target == app && settings.target == app && docker.target == app);
+    assert([app respondsToSelector:settings.action] && [app respondsToSelector:docker.action]);
+    assert(quit.action == @selector(terminate:) && [quit.keyEquivalent isEqual:@"q"] && !quit.target);
+    assert(docker.state == [NSUserDefaults.standardUserDefaults boolForKey:@"MonitorLocalDocker"]);
     assert(login.state == NSControlStateValueOff && settings.hidden);
     [menu performActionForItemAtIndex:index];
     assert(login.state == NSControlStateValueOn && service.status == SMAppServiceStatusEnabled);
@@ -61,8 +68,12 @@ static void testLogin(PUTestPulse *app) {
     assert(login.state == NSControlStateValueOff && service.status == SMAppServiceStatusNotRegistered);
     service.simulated = SMAppServiceStatusRequiresApproval;
     assert(app.options == menu && login.state == NSControlStateValueMixed && !settings.hidden);
+    assert([login.title isEqual:@"Open at Login · Approval Needed"]);
+    service.simulated = SMAppServiceStatusNotFound;
+    assert(app.options == menu && login.state == NSControlStateValueOff && !settings.hidden);
     service.simulated = SMAppServiceStatusEnabled;
     assert(app.options == menu && login.state == NSControlStateValueOn && settings.hidden);
+    assert([login.title isEqual:@"Open at Login"]);
     service.simulated = SMAppServiceStatusNotRegistered;
     service.denied = YES;
     [app.options performActionForItemAtIndex:index];
@@ -575,6 +586,54 @@ static void filterRows(PUDashboard *view, NSString *term) {
     [search.delegate controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:search]];
 }
 
+static void testControls(void) {
+    // Drop temporary objects before the first action. The dashboard owns the
+    // controls, and their target must not keep the dashboard alive.
+    __weak PUDashboard *released;
+    @autoreleasepool {
+        PUDashboard *view;
+        @autoreleasepool {
+            view = [[PUDashboard alloc] initWithTimeline:[PUTimeline new]];
+            released = view;
+        }
+        for (PUMetric i = PUCPU; i < PUMetricCount; i++) {
+            PUButton *tile = button(view, PULabel(i));
+            assert([tile isKindOfClass:PUMetricButton.class] && tile.tag == i);
+            assert(tile.target == view && [view respondsToSelector:tile.action]);
+            assert([tile.accessibilityValue isEqual:@"—"] && tile.accessibilityHelp.length);
+        }
+        assert([button(view, @"Live").symbol isEqual:@"circle.fill"]);
+        for (NSNumber *minutes in @[@5, @15, @1]) {
+            NSString *label = [NSString stringWithFormat:@"Show up to %@ min", minutes];
+            PUButton *range = button(view, label);
+            [range performClick:nil];
+            assert(range.selected && view.timeline.range == minutes.doubleValue * 60);
+        }
+        [view.timeline.live append:frame(1, 25)];
+        [view refresh:YES];
+        assert([button(view, @"CPU").accessibilityValue isEqual:@"25%"]);
+        [button(view, @"Network") performClick:nil];
+        [button(view, @"Open ports") performClick:nil];
+        filterRows(view, @"tcp :443");
+        [button(view, @"TCP listeners") performClick:nil];
+        [view.timeline.live append:frame(2, 45)];
+        [view refresh:YES];
+        assert([searchField(view).stringValue isEqual:@"tcp :443"]);
+        PUButton *port = button(view, @"Sort by port number");
+        assert([port.accessibilityValue isEqual:@"Ascending"]);
+        [port performClick:nil];
+        [button(view, @"GPU") performClick:nil];
+        assert(!searchField(view).stringValue.length);
+        [button(view, @"Network") performClick:nil];
+        assert(button(view, @"TCP listeners").selected && !port.hidden);
+        assert([port.accessibilityValue isEqual:@"Descending"]);
+        assert([button(view, @"CPU").accessibilityValue isEqual:@"45%"]);
+        assert(!blood_last_trap_code());
+    }
+    assert(!released);
+    puts("PASS  Dashboard control lifetime, range tags, empty values, port filters and accessible sort order");
+}
+
 static void testTrafficGroups(void) {
     PUTimeline *timeline = [PUTimeline new];
     PUFrame *sample = [[PUDemoFrame alloc] initWithSample:(pulse_Sample){
@@ -1033,6 +1092,7 @@ static void testPanel(Pulse *app, BOOL images) {
         if (images) capture(view, @"stop");
         press(app.panel, 53); // Escape
         assert(panel.hidden && !timeline.inspecting);
+        assert([button(view, @"Live").symbol isEqual:@"circle.fill"]);
     }
     testProcessActions(panel);
     assert([view sizeForAvailableHeight:900].height == 815);
@@ -1073,6 +1133,7 @@ int main(int argc, char **argv) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         testContainerOrder();
+        testControls();
         testTrafficGroups();
         testScaleTransition();
         PUTestPulse *app = [PUTestPulse new];

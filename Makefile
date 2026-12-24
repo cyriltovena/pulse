@@ -2,7 +2,7 @@ BLOOD ?= $(HOME)/.blood/bin/blood
 APP = build/Pulse.app/Contents
 BIN = $(APP)/MacOS/Pulse
 SOURCES = Menu.m Dashboard.m Chart.m Style.m Rows.m Monitor.m Timeline.m ProcessTarget.m StopPanel.m Docker.m Ports.m Traffic.m GPU.m Cores.m ProcessView.m
-HEADERS = $(SOURCES:.m=.h) build/pulse.h
+HEADERS = $(SOURCES:.m=.h) AppKitBridge.h build/pulse.h
 NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
 CLANG = xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=15.0 -Ibuild
 LIBS = build/libpulse.a -framework AppKit -framework IOKit -framework QuartzCore -framework ServiceManagement -lcurl

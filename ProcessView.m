@@ -8,7 +8,7 @@
     PUProcess *_current;
     NSArray<PUPort *> *_ports;
     NSArray<PUProcess *> *_children;
-    double _primary[PUHistorySeconds + 2], _secondary[PUHistorySeconds + 2];
+    double _primary[PUHistoryCapacity], _secondary[PUHistoryCapacity];
     double _peakPrimary, _peakSecondary;
     BOOL _showsGPU, _showsTraffic;
     double _start, _end;
