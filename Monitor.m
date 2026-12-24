@@ -139,6 +139,16 @@ static NSString *agentName(const char *name) {
 }
 @end
 
+static NSString *displayName(pulse_Process row, PUIdentity *identity, NSString *agent) {
+    NSString *name = row.agent == row.pid ? agent : identity.name;
+    return name.length ? name : @"Unknown process";
+}
+
+BOOL PUMatchesProcess(NSString *name, NSString *agent, uint32_t pid, NSString *filter) {
+    return !filter.length || [name localizedCaseInsensitiveContainsString:filter] ||
+        [agent localizedCaseInsensitiveContainsString:filter] || [@(pid).stringValue containsString:filter];
+}
+
 @interface PUProcess ()
 @property(nonatomic, readwrite) PUProcess *parent;
 @end
@@ -148,8 +158,7 @@ static NSString *agentName(const char *name) {
         _usage = usage;
         _agent = agent;
         _bundleID = identity.bundleID;
-        _name = usage.agent == usage.pid ? agent : identity.name;
-        if (!_name.length) _name = @"Unknown process";
+        _name = displayName(usage, identity, agent);
         _appName = identity.appName ?: _name;
     }
     return self;
@@ -253,59 +262,27 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
     return data;
 }
 
-- (NSArray<PUProcess *> *)processesByMemory:(BOOL)memory agentsOnly:(BOOL)agents ascending:(BOOL)ascending {
-    if (!_visible) return @[];
-    // Only build objects for a displayed sample. Labels belong to that
-    // sample even if the app quit or the OS reused its PID in the meantime.
-    NSData *data = [self processData];
-    NSMutableData *buffer = [NSMutableData dataWithLength:_visible * sizeof(uint32_t)];
-    uint32_t *indices = buffer.mutableBytes;
-    pulse_Order order = {.memory = memory, .agents_only = agents, .ascending = ascending};
-    NSUInteger n = pulse_rank(data.bytes, _visible, &order, indices, _visible);
-    NSMutableDictionary<NSNumber *, PUProcess *> *selected = [NSMutableDictionary dictionaryWithCapacity:n];
-    PUProcess *(^record)(NSUInteger) = ^PUProcess *(NSUInteger k) {
-        PUProcess *p = selected[@(k)];
-        if (!p) {
-            p = [self processAt:k];
-            selected[@(k)] = p;
+- (NSData *)matchesForFilter:(NSString *)filter agentsOnly:(BOOL)agentsOnly {
+    if (!filter.length) return nil;
+    NSMutableData *mask = [NSMutableData dataWithLength:_visible];
+    uint8_t *matches = mask.mutableBytes;
+    NSUInteger i = 0;
+    for (PURecord *record in _records) {
+        pulse_Process row = record.row;
+        if (!agentsOnly || row.agent) {
+            NSString *agent = row.agent ? _agentsByPID[@(row.agent)] : nil;
+            matches[i] = PUMatchesProcess(displayName(row, record.identity, agent), agent, row.pid, filter);
         }
-        return p;
-    };
-    NSMutableArray *ranking = [NSMutableArray arrayWithCapacity:n];
-    for (NSUInteger j = 0; j < n; j++) {
-        PUProcess *p = record(indices[j]);
-        [ranking addObject:p];
-        // Blood checked each parent edge against PID reuse and cycles.
-        while (!p.parent && p.usage.parent_index < _visible) {
-            p.parent = record(p.usage.parent_index);
-            p = p.parent;
-        }
+        i++;
     }
-    return ranking;
+    return mask;
 }
 
-- (NSArray<PUProcess *> *)treeByMemory:(BOOL)memory ascending:(BOOL)ascending {
-    // Branches follow the selected order. A parent always precedes its children.
-    NSMutableDictionary<NSNumber *, NSMutableArray *> *children = [NSMutableDictionary dictionary];
-    NSMutableSet *seen = [NSMutableSet set];
-    for (PUProcess *task in [self processesByMemory:memory agentsOnly:NO ascending:ascending]) {
-        for (PUProcess *p = task; p && ![seen containsObject:p]; p = p.parent) {
-            [seen addObject:p];
-            NSNumber *key = @(p.parent ? p.parent.usage.pid : 0);
-            if (!children[key]) children[key] = [NSMutableArray array];
-            [children[key] addObject:p];
-        }
-    }
-    NSMutableArray *result = [NSMutableArray array];
-    NSMutableArray *stack = [children[@0].reverseObjectEnumerator.allObjects mutableCopy];
-    while (stack.count) {
-        PUProcess *p = stack.lastObject;
-        [stack removeLastObject];
-        [result addObject:p];
-        for (PUProcess *child in children[@(p.usage.pid)].reverseObjectEnumerator)
-            [stack addObject:child];
-    }
-    return result;
+- (void)setRecords:(NSArray<PURecord *> *)records agents:(NSDictionary<NSNumber *, NSString *> *)agents {
+    _records = [records copy];
+    _visible = _records.count;
+    _agentsByPID = agents;
+    _agents = agents.count;
 }
 
 - (instancetype)initWithSample:(pulse_Sample)sample {
@@ -332,6 +309,7 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
     pulse_Process *rows = data.mutableBytes;
     NSMutableArray *labels = [NSMutableArray arrayWithCapacity:count];
     NSMutableDictionary *roots = [NSMutableDictionary dictionary];
+    NSUInteger visible = 0;
     for (int i = 0; i < count; i++) {
         pid_t pid = pids[i];
         if (pid <= 0) continue;
@@ -354,23 +332,19 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
         [labels addObject:identity];
         NSString *agent = agentName(name);
         if (agent) roots[@(pid)] = agent;
-        rows[_visible++] = (pulse_Process){
+        rows[visible++] = (pulse_Process){
             .pid = pid, .parent = info.pbi_ppid, .start = usage.ri_proc_start_abstime,
             .ticks = usage.ri_user_time + usage.ri_system_time, .memory = usage.ri_phys_footprint,
             .agent = agent ? pid : 0
         };
     }
-    _attributedCPU = pulse_processes(previous, last.visible, rows, _visible,
+    _attributedCPU = pulse_processes(previous, last.visible, rows, visible,
                                      elapsed, (uint32_t)NSProcessInfo.processInfo.processorCount);
-    _agents = roots.count;
-    _agentsByPID = roots;
-    _sockets = [[PUPortSample alloc] initWithRows:rows count:_visible];
-    _traffic = [reader read:rows count:_visible wall:_sample.wall seconds:seconds];
-    NSMutableArray *records = [NSMutableArray arrayWithCapacity:_visible];
+    _sockets = [[PUPortSample alloc] initWithRows:rows count:visible];
+    _traffic = [reader read:rows count:visible wall:_sample.wall seconds:seconds];
+    NSMutableArray *records = [NSMutableArray arrayWithCapacity:visible];
     j = 0;
-    for (NSUInteger i = 0; i < _visible; i++) {
-        // A missing parent must compare equal even if the process count changed.
-        if (rows[i].parent_index == _visible) rows[i].parent_index = UINT32_MAX;
+    for (NSUInteger i = 0; i < visible; i++) {
         while (j < last.visible && previous[j].pid < rows[i].pid) j++;
         if (j < last.visible && !memcmp(previous + j, rows + i, sizeof(*rows)) &&
             last->_records[j].identity == labels[i]) {
@@ -379,7 +353,33 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
             [records addObject:[[PURecord alloc] initWithRow:rows[i] identity:labels[i]]];
         }
     }
-    _records = [records copy];
+    [self setRecords:records agents:roots];
+}
+@end
+
+@implementation PUProcessList {
+    PUFrame *_frame;
+    NSData *_rows;
+}
+- (instancetype)initWithFrame:(PUFrame *)frame order:(pulse_Order)order filter:(NSString *)filter {
+    if (!(self = [super init])) return nil;
+    _frame = frame;
+    NSData *data = [frame processData];
+    NSUInteger n = data.length / sizeof(pulse_Process);
+    NSData *matches = [frame matchesForFilter:filter agentsOnly:order.scope == PUAgents];
+    NSMutableData *rows = [NSMutableData dataWithLength:n * sizeof(pulse_ProcessRow)];
+    pulse_Ranking result = pulse_rank(data.bytes, n, &order, matches.bytes, matches.length, rows.mutableBytes, n);
+    _rows = rows;
+    _count = result.count;
+    _maximum = result.maximum;
+    return self;
+}
+- (PUProcess *)processAtRow:(NSUInteger)row {
+    if (row >= _count) return nil;
+    return [_frame withParentAt:((const pulse_ProcessRow *)_rows.bytes)[row].index];
+}
+- (NSUInteger)depthAtRow:(NSUInteger)row {
+    return row < _count ? ((const pulse_ProcessRow *)_rows.bytes)[row].depth : 0;
 }
 @end
 

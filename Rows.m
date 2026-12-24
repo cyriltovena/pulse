@@ -42,9 +42,7 @@ NSString *PUPortType(PUPort *port) {
 }
 
 static BOOL matches(PUProcess *p, NSString *filter) {
-    return !filter.length || [p.name localizedCaseInsensitiveContainsString:filter] ||
-        [p.agent localizedCaseInsensitiveContainsString:filter] ||
-        [[NSString stringWithFormat:@"%u", p.usage.pid] containsString:filter];
+    return PUMatchesProcess(p.name, p.agent, p.usage.pid, filter);
 }
 
 static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *terms) {
@@ -98,6 +96,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
 @property(nonatomic) BOOL grouped, upload;
 @property(nonatomic) PUStopButton *stopButton;
 @property(nonatomic) BOOL tree;
+@property(nonatomic) NSUInteger depth;
 @property(nonatomic) PUMetric sort;
 @property(nonatomic) BOOL live;
 @property(nonatomic) CGFloat meterWidth;
@@ -119,9 +118,8 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
     if (!_process && !_container && !_gpu) return;
     CGFloat height = self.bounds.size.height;
     pulse_Process p = _process.usage;
-    CGFloat indent = 0;
-    if (_tree && _process.parent) {
-        for (PUProcess *p = _process.parent; p && indent < 60; p = p.parent) indent += 12;
+    CGFloat indent = MIN(_depth, 5) * 12;
+    if (_depth) {
         NSColor *branch = PUColor(0x776b7a);
         PURound(NSMakeRect(indent + 1, 0, 1, height / 2), .5, branch);
         PURound(NSMakeRect(indent + 1, height / 2, 5, 1), .5, branch);
@@ -210,7 +208,8 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
 @end
 
 @implementation PUProcessTable {
-    NSArray<PUProcess *> *_processes;
+    PUProcessList *_processes;
+    NSArray<PUProcess *> *_portOwners;
     NSArray<PUContainer *> *_containers;
     NSArray<PUPort *> *_ports;
     NSArray<PUGPUUsage *> *_gpuRows;
@@ -245,7 +244,8 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
     if (row < 0) return nil;
     if (row < (NSInteger)_transfers.count) return _transfers[row].process;
     if (row < (NSInteger)_gpuRows.count) return _gpuOwners[@(_gpuRows[row].pid)];
-    return row < (NSInteger)_processes.count ? _processes[row] : nil;
+    if (row < (NSInteger)_portOwners.count) return _portOwners[row];
+    return [_processes processAtRow:row];
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -345,6 +345,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
     _ports = nil;
     _containers = nil;
     _processes = nil;
+    _portOwners = nil;
     _maximum = 0;
     NSString *filter = self.filter;
     if (PUIsTrafficScope(scope)) {
@@ -367,7 +368,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
             [owners addObject:owner];
         }
         _ports = ports;
-        _processes = owners;
+        _portOwners = owners;
     } else if (scope == PUDocker) {
         NSArray *boxes = frame.docker.rows;
         if (filter.length) boxes = [boxes filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(PUContainer *box, NSDictionary *_) {
@@ -382,21 +383,9 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
         }];
         for (PUContainer *box in _containers) _maximum = MAX(_maximum, memory ? box.memory : box.cpu);
     } else {
-        _processes = scope == PUTree ? [frame treeByMemory:memory ascending:ascending] :
-            [frame processesByMemory:memory agentsOnly:scope == PUAgents ascending:ascending];
-        if (filter.length) {
-            NSMutableSet *include = [NSMutableSet set];
-            for (PUProcess *p in _processes) {
-                if (!matches(p, filter)) continue;
-                [include addObject:p];
-                if (scope == PUTree)
-                    for (PUProcess *a = p.parent; a; a = a.parent) [include addObject:a];
-            }
-            _processes = [_processes filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(PUProcess *p, NSDictionary *_) {
-                return [include containsObject:p];
-            }]];
-        }
-        for (PUProcess *p in _processes) _maximum = MAX(_maximum, memory ? p.usage.memory : p.usage.cpu);
+        pulse_Order order = {.scope = scope, .memory = memory, .ascending = ascending};
+        _processes = [[PUProcessList alloc] initWithFrame:frame order:order filter:filter];
+        _maximum = _processes.maximum;
     }
     if (!animated) {
         [self reloadData];
@@ -414,6 +403,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
     if (PUIsTrafficScope(_scope)) return _transfers.count;
     if (PUIsGPUScope(_scope)) return _gpuRows.count;
+    if (PUIsPortScope(_scope)) return _ports.count;
     return _scope == PUDocker ? _containers.count : _processes.count;
 }
 - (void)configureCell:(PUProcessCell *)cell row:(NSInteger)row animated:(BOOL)animated {
@@ -433,6 +423,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
     cell.upload = _sortUpload;
     cell.port = PUIsPortScope(_scope) ? _ports[row] : nil;
     cell.tree = _scope == PUTree;
+    cell.depth = [_processes depthAtRow:row];
     cell.sort = _sort;
     cell.live = _live && !box && !cell.grouped;
     double value = transfer ? (_sortUpload ? transfer.up : transfer.down) :

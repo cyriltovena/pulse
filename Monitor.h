@@ -7,6 +7,11 @@
 
 typedef NS_ENUM(uint32_t, PUMetric) { PUCPU, PUMemory, PUGPU, PUNetwork, PUMetricCount };
 
+typedef NS_ENUM(NSInteger, PUScope) {
+    PUAll, PUAgents, PUTree, PUDocker, PUPorts, PUTCP, PUUDP, PUGPUAll, PUGPUActive, PUGPUAgents,
+    PUTrafficApps, PUTrafficProcesses, PUScopeCount
+};
+
 enum { PUHistorySeconds = 15 * 60, PUHistoryCapacity = PUHistorySeconds + 2 };
 static const double PUGapSeconds = 1.5;
 
@@ -37,8 +42,17 @@ static const double PUGapSeconds = 1.5;
 - (NSArray<PUPort *> *)portsFor:(pulse_Process)identity;
 - (BOOL)checkedPortsFor:(pulse_Process)identity;
 @property(nonatomic, readonly) BOOL monitoringDocker;
-- (NSArray<PUProcess *> *)processesByMemory:(BOOL)memory agentsOnly:(BOOL)agents ascending:(BOOL)ascending;
-- (NSArray<PUProcess *> *)treeByMemory:(BOOL)memory ascending:(BOOL)ascending;
+@end
+
+BOOL PUMatchesProcess(NSString *name, NSString *agent, uint32_t pid, NSString *filter);
+
+// A display order belongs to one frame. Build process objects only for requested rows.
+@interface PUProcessList : NSObject
+- (instancetype)initWithFrame:(PUFrame *)frame order:(pulse_Order)order filter:(NSString *)filter;
+@property(nonatomic, readonly) NSUInteger count;
+@property(nonatomic, readonly) double maximum;
+- (PUProcess *)processAtRow:(NSUInteger)row;
+- (NSUInteger)depthAtRow:(NSUInteger)row;
 @end
 
 // Read from one serial queue. Each frame owns its measurements and shares immutable process labels.

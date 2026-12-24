@@ -6,6 +6,8 @@ priv const MEMORY_KEY: u32 = 1
 priv const GPU_KEY: u32 = 2
 priv const NETWORK_KEY: u32 = 3
 
+priv const AGENTS: i64 = 1
+priv const TREE: i64 = 2
 priv const DOCKER: i64 = 3
 priv const PORTS: i64 = 4
 priv const GPU_ALL: i64 = 7

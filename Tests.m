@@ -127,7 +127,13 @@ static BOOL ownsPort(PUFrame *frame, uint16_t number, BOOL udp) {
     return NO;
 }
 
+@interface PURecord : NSObject
+- (instancetype)initWithRow:(pulse_Process)row identity:(id)identity;
+@end
+
 @interface PUFrame (Test)
+- (void)setRecords:(NSArray<PURecord *> *)records agents:(NSDictionary<NSNumber *, NSString *> *)agents;
+- (PUProcess *)processAt:(NSUInteger)i;
 - (instancetype)initWithSample:(pulse_Sample)sample;
 - (void)setDocker:(PUDockerSample *)sample;
 - (NSData *)processData;
@@ -407,8 +413,8 @@ static void capture(NSView *view, NSString *name) {
     }
     return [[PUProcess alloc] initWithUsage:row identity:label agent:nil];
 }
-- (NSArray<PUProcess *> *)processesByMemory:(BOOL)memory agentsOnly:(BOOL)agents ascending:(BOOL)ascending {
-    assert(!memory && !agents && !ascending);
+- (instancetype)initWithSample:(pulse_Sample)sample {
+    if (!(self = [super initWithSample:sample])) return nil;
     NSArray *names = @[@"swift-frontend", @"Xcode", @"Safari", @"Simulator", @"clang", @"Preview",
                        @"Codex", @"Terminal", @"Finder", @"TextEdit"];
     NSArray *bundles = @[@"", @"com.apple.dt.Xcode", @"com.apple.Safari", @"com.apple.iphonesimulator",
@@ -423,10 +429,11 @@ static void capture(NSView *view, NSString *name) {
         label.bundleID = bundles[i];
         BOOL agent = i == 0 || i == 4 || i == 6;
         pulse_Process row = {.pid = pids[i], .start = pids[i], .memory = (uint64_t)mib[i] * 1048576,
-            .cpu = cpu[i] * self.sample.cpu / 88, .agent = agent ? pids[6] : 0};
-        [rows addObject:[[PUProcess alloc] initWithUsage:row identity:label agent:agent ? @"Codex" : nil]];
+            .cpu = cpu[i] * sample.cpu / 88, .agent = agent ? pids[6] : 0, .parent_index = UINT32_MAX};
+        [rows addObject:[[PURecord alloc] initWithRow:row identity:label]];
     }
-    return rows;
+    [self setRecords:rows agents:@{@(pids[6]): @"Codex"}];
+    return self;
 }
 @end
 
@@ -693,6 +700,53 @@ static void testContainerOrder(void) {
     puts("PASS  Container sort directions, missing values last and live row count changes");
 }
 
+static NSArray<PUProcess *> *rankedProcesses(PUFrame *frame, PUScope scope, BOOL memory, BOOL ascending) {
+    pulse_Order order = {.scope = scope, .memory = memory, .ascending = ascending};
+    PUProcessList *list = [[PUProcessList alloc] initWithFrame:frame order:order filter:nil];
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:list.count];
+    for (NSUInteger i = 0; i < list.count; i++) [rows addObject:[list processAtRow:i]];
+    return rows;
+}
+
+@interface PUCountedFrame : PUFrame
+@property(nonatomic) NSUInteger reads;
+@end
+@implementation PUCountedFrame
+- (PUProcess *)processAt:(NSUInteger)i {
+    _reads++;
+    return [super processAt:i];
+}
+@end
+
+static void testProcessList(void) {
+    PUCountedFrame *frame = [PUCountedFrame new];
+    NSMutableArray *records = [NSMutableArray array];
+    NSArray *names = @[@"Parent", @"agent-binary", @"Étude", @"Other"];
+    for (uint32_t i = 0; i < names.count; i++) {
+        PUDemoIdentity *label = [PUDemoIdentity new];
+        label.name = names[i];
+        pulse_Process row = {.pid = 100 + i, .start = 10 + i, .cpu = 5 + i,
+            .agent = (i == 1 || i == 2) ? 101 : 0, .parent_index = i == 1 || i == 2 ? i - 1 : UINT32_MAX};
+        [records addObject:[[PURecord alloc] initWithRow:row identity:label]];
+    }
+    [frame setRecords:records agents:@{@101: @"Codex"}];
+    pulse_Order order = {.scope = PUTree};
+    PUProcessList *tree = [[PUProcessList alloc] initWithFrame:frame order:order filter:@"étu"];
+    assert(tree.count == 3 && tree.maximum == 7 && [tree depthAtRow:2] == 2);
+    assert(!frame.reads && ![tree processAtRow:3]);
+    PUProcess *leaf = [tree processAtRow:2];
+    assert(frame.reads == 2 && leaf.usage.pid == 102 && [leaf.parent.name isEqual:@"Codex"]);
+    assert([tree processAtRow:0].usage.pid == 100 && [tree processAtRow:1].usage.pid == 101);
+    order.scope = PUAgents;
+    PUProcessList *agents = [[PUProcessList alloc] initWithFrame:frame order:order filter:@"codex"];
+    assert(agents.count == 2 && [agents processAtRow:0].usage.pid == 102 && ![agents depthAtRow:0]);
+    assert(![[[PUProcessList alloc] initWithFrame:frame order:order filter:@"Other"] count]);
+    order.scope = PUAll;
+    PUProcessList *pid = [[PUProcessList alloc] initWithFrame:frame order:order filter:@"03"];
+    assert(pid.count == 1 && [pid processAtRow:0].usage.pid == 103 && ![pid processAtRow:0].parent);
+    puts("PASS  Lazy rows, tree depth, localized names, agent labels and PID search");
+}
+
 static void testSorting(PUDashboard *view, PUFrame *frame) {
     PUProcessTable *table = processTable(view);
     assert(table && (NSUInteger)table.numberOfRows == frame.visible);
@@ -705,7 +759,7 @@ static void testSorting(PUDashboard *view, PUFrame *frame) {
         click++;
         assert([header.title hasSuffix:ascending ? @"↑" : @"↓"]);
         assert(view.timeline.frame == frame);
-        NSArray<PUProcess *> *rows = [frame processesByMemory:header == memory agentsOnly:NO ascending:ascending];
+        NSArray<PUProcess *> *rows = rankedProcesses(frame, PUAll, header == memory, ascending);
         double previous = ascending ? 0 : DBL_MAX;
         BOOL missing = NO;
         for (PUProcess *p in rows) {
@@ -722,7 +776,7 @@ static void testSorting(PUDashboard *view, PUFrame *frame) {
     assert([cpu.title isEqual:@"CPU ↓"]);
     [table scrollRowToVisible:table.numberOfRows - 1];
     NSString *testName = nil;
-    for (PUProcess *p in [frame processesByMemory:NO agentsOnly:NO ascending:NO]) {
+    for (PUProcess *p in rankedProcesses(frame, PUAll, NO, NO)) {
         if (p.usage.pid == (uint32_t)getpid()) { testName = p.name; break; }
     }
     assert(testName.length);
@@ -837,7 +891,7 @@ static void testGPU(PUDashboard *view, PUFrame *frame, BOOL images) {
 }
 
 static void testProcessView(PUDashboard *view, PUFrame *frame, BOOL images) {
-    PUProcess *p = [frame processesByMemory:NO agentsOnly:NO ascending:NO].firstObject;
+    PUProcess *p = rankedProcesses(frame, PUAll, NO, NO).firstObject;
     assert(p);
     pulse_Process reused = p.usage;
     reused.start++;
@@ -880,7 +934,7 @@ static void captureWorkload(PUDashboard *view) {
     double peak = 0;
     for (NSUInteger i = 0; i < timeline.live.count; i++) @autoreleasepool {
         PUFrame *f = [timeline.live frameAt:i];
-        for (PUProcess *p in [f processesByMemory:NO agentsOnly:NO ascending:NO]) {
+        for (PUProcess *p in rankedProcesses(f, PUAll, NO, NO)) {
             if (![p.name isEqual:name]) continue;
             double value = gpu ? [f.graphics timeFor:p.usage] : p.usage.cpu;
             if (value > peak) {
@@ -956,13 +1010,13 @@ static void testPanel(Pulse *app, BOOL images) {
     if (images) capture(view, @"agents");
     [button(view, @"Top processes with their visible parents") performClick:nil];
     assert(timeline.frame == expected);
-    NSArray *tree = [expected treeByMemory:NO ascending:NO];
+    NSArray *tree = rankedProcesses(expected, PUTree, NO, NO);
     NSMutableSet *seen = [NSMutableSet set];
     for (PUProcess *p in tree) {
         assert(![seen containsObject:@(p.usage.pid)] && (!p.parent || [seen containsObject:@(p.parent.usage.pid)]));
         [seen addObject:@(p.usage.pid)];
     }
-    for (PUProcess *p in [expected processesByMemory:NO agentsOnly:NO ascending:NO]) assert([seen containsObject:@(p.usage.pid)]);
+    for (PUProcess *p in rankedProcesses(expected, PUAll, NO, NO)) assert([seen containsObject:@(p.usage.pid)]);
     if (images) capture(view, @"tree");
     PUButton *allPorts = button(view, @"TCP listeners and bound UDP ports");
     PUButton *treeButton = button(view, @"Top processes with their visible parents");
@@ -1125,6 +1179,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         BOOL images = argc > 1 && !strcmp(argv[1], "--capture");
+        testProcessList();
         testTimeline();
         testContainers();
         testPorts();

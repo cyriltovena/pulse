@@ -1,10 +1,5 @@
 #import "Style.h"
 
-typedef NS_ENUM(NSInteger, PUScope) {
-    PUAll, PUAgents, PUTree, PUDocker, PUPorts, PUTCP, PUUDP, PUGPUAll, PUGPUActive, PUGPUAgents,
-    PUTrafficApps, PUTrafficProcesses, PUScopeCount
-};
-
 static inline BOOL PUIsPortScope(PUScope scope) {
     return scope >= PUPorts && scope <= PUUDP;
 }
