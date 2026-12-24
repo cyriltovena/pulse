@@ -1,0 +1,13 @@
+Package {
+    name: "pulse"
+    toolchain: "0.0.20"
+    ffi: Ffi {
+        symbols: [
+            "pulse_update", "pulse_rate", "pulse_append",
+            "pulse_value", "pulse_pick", "pulse_peak", "pulse_processes", "pulse_rank",
+            "pulse_container_cpu", "pulse_container_ids", "pulse_beat", "pulse_gpu_time",
+            "pulse_net_counter", "pulse_traffic"
+        ]
+    }
+    deps: [Dep { name: "motion", source: .Blood }]
+}

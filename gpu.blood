@@ -1,0 +1,44 @@
+namespace pulse
+
+// Each driver client has one or more cumulative counters. The macOS reader
+// groups them by process and keeps the original order within each client.
+@repr(C) @derive(Copy)
+pub struct GPUCounter {
+    pub client: u64
+    pub nanos: u64
+}
+
+// This is GPU time per wall second, not a fraction of device utilization.
+// Parallel submissions can overlap. A changed set has no common baseline.
+@export("pulse_gpu_time")
+pub fn gpu_time(before: [GPUCounter], now: [GPUCounter], seconds: f64) -> f64 {
+    if seconds <= 0.0 || before.len() != now.len() || now.is_empty() { return -1.0 }
+    let ms: f64 = 0.0
+    for i in 0..now.len() {
+        let a = before[i]
+        let b = now[i]
+        if a.client != b.client || b.nanos < a.nanos { return -1.0 }
+        ms += (b.nanos - a.nanos).to_f64() / 1000000.0
+    }
+    ms / seconds
+}
+
+test "GPU time uses the measured interval and preserves overlapping work" {
+    let a = [GPUCounter { client: 2, nanos: 0 }, GPUCounter { client: 9, nanos: 5000000 }]
+    let b = [GPUCounter { client: 2, nanos: 400000000 }, GPUCounter { client: 9, nanos: 305000000 }]
+    assert gpu_time(a, b, 0.5) == 1400.0
+    assert gpu_time(a, b, 1.25) == 560.0
+    assert gpu_time(b, b, 1.0) == 0.0
+}
+
+test "GPU time rejects missing, reset, retired and replaced clients" {
+    let a = [GPUCounter { client: 2, nanos: 500 }, GPUCounter { client: 2, nanos: 200 }]
+    let b = [GPUCounter { client: 2, nanos: 400 }, GPUCounter { client: 2, nanos: 600 }]
+    assert gpu_time(a, b, 1.0) < 0.0
+    b[0] = GPUCounter { client: 8, nanos: 700 }
+    assert gpu_time(a, b, 1.0) < 0.0
+    assert gpu_time(a, a[0..1], 1.0) < 0.0
+    assert gpu_time([], a, 1.0) < 0.0
+    assert gpu_time([], [], 1.0) < 0.0
+    assert gpu_time(a, a, 0.0) < 0.0
+}

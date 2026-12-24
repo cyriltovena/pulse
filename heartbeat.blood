@@ -1,0 +1,35 @@
+namespace pulse
+
+// One sample drives one contraction and a softer recoil. The host can
+// present these keyframes on the compositor without a timer per frame.
+@export("pulse_beat")
+pub fn beat(strength: f64, mut phases: [f64]) {
+    let power = std.num.clamp(strength, 0.0, 1.0)
+    if phases.is_empty() { return }
+    phases[0] = 0.0
+    for i in 1..phases.len() {
+        let t = i * 720000000 / (phases.len() - 1)
+        let phase = if t < 144000000 {
+            motion.curve_window(t, 0, 144000000, .CubicInOut)
+        } else if t < 288000000 {
+            1.0 - 0.84 * motion.curve_window(t, 144000000, 144000000, .QuadInOut)
+        } else if t < 384000000 {
+            0.16 + 0.42 * motion.curve_window(t, 288000000, 96000000, .QuadInOut)
+        } else {
+            0.58 * (1.0 - motion.curve_window(t, 384000000, 336000000, .CubicOut))
+        }
+        phases[i] = power * phase.to_f64()
+    }
+}
+
+test "beat strength, recoil and rest" {
+    let phases: Vec<f64> = [0.0 for _ in 0..31]
+    beat(1.0, mut phases)
+    assert phases[0] == 0.0 && phases[6] == 1.0 && phases[30] == 0.0
+    assert phases[12] < phases[16] && phases[16] < phases[6]
+    for phase in phases { assert phase >= 0.0 && phase <= 1.0 }
+    beat(0.5, mut phases)
+    assert phases[6] == 0.5
+    beat(0.0, mut phases)
+    for phase in phases { assert phase == 0.0 }
+}

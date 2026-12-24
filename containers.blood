@@ -1,0 +1,45 @@
+namespace pulse
+
+priv fn valid_id(key: [u8]) -> bool {
+    if key.len() != 64 { return false }
+    for ch in key {
+        if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') { return false }
+    }
+    true
+}
+
+// Read only opaque IDs, skipping the command, labels and mounts. The cursor
+// borrows the response bytes; only validated lowercase hex leaves the parser.
+priv fn read_ids(src: [u8], mut ids: [u8]) -> i64 fails { std.json.Bad } {
+    let list = std.json.Cursor.new(src)
+    let count: u64 = 0
+    while true {
+        let .Some(item) = list.next_elem()? else { break }
+        let .Some(key) = item.opt_str_raw("Id")? else { continue }
+        if !valid_id(key) { continue }
+        if count < ids.len() / 64 {
+            for j in 0..64 { ids[count * 64 + j] = key[j] }
+        }
+        count += 1
+    }
+    for byte in src[list.offset()..src.len()] {
+        if byte != 32 && byte != 9 && byte != 10 && byte != 13 { return -1 }
+    }
+    count.to_i64()
+}
+
+@export("pulse_container_ids")
+pub fn container_ids(src: [u8], mut ids: [u8]) -> i64 {
+    try { read_ids(src, mut ids)? } catch { std.json.Bad { .. } => -1 }
+}
+
+test "Docker IDs skip other fields, reject invalid paths and count beyond the output buffer" {
+    let out: Vec<u8> = [0 for _ in 0..64]
+    let input = r#"[{"Command":"skipped","Id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},{"Id":"../invalid"},{"Id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}]"#
+    assert container_ids(input, mut out) == 2
+    assert out[0] == '0' && out[63] == 'f'
+    assert container_ids("[]", mut out) == 0
+    assert container_ids("[", mut out) < 0
+    assert container_ids("[] true", mut out) < 0
+    assert !valid_id("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde/")
+}

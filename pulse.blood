@@ -1,0 +1,225 @@
+namespace pulse
+
+// Darwin CPU states in order: user, system, idle, nice. Each wraps at 2^32.
+@overflow(wrap)
+priv fn delta(now: u32, prev: u32) -> u64 {
+    (now - prev).to_u64()
+}
+
+@repr(C) @derive(Copy)
+pub struct CPU {
+    pub busy: f64
+    pub user: f64
+    pub system: f64
+}
+
+priv fn cpu_share(user: u64, system: u64, idle: u64) -> CPU {
+    let ticks = user + system + idle
+    if ticks == 0 { return CPU { busy: -1.0, user: -1.0, system: -1.0 } }
+    CPU {
+        busy: 100.0 * (user + system).to_f64() / ticks.to_f64()
+        user: 100.0 * user.to_f64() / ticks.to_f64()
+        system: 100.0 * system.to_f64() / ticks.to_f64()
+    }
+}
+
+// Slot zero is the whole machine, then one slot per logical processor.
+// Sum tick deltas before division: each core need not have the same total.
+@export("pulse_update")
+pub fn update(prev: [u32], now: [u32], mut out: [CPU]) -> f64 {
+    let count = now.len() / 4
+    if count == 0 || count * 4 != now.len() || prev.len() != now.len() || out.len() <= count {
+        return -1.0
+    }
+    let users: u64 = 0
+    let systems: u64 = 0
+    let idles: u64 = 0
+    for i in 0..count {
+        let j = i * 4
+        let user = delta(now[j], prev[j]) + delta(now[j + 3], prev[j + 3])
+        let system = delta(now[j + 1], prev[j + 1])
+        let idle = delta(now[j + 2], prev[j + 2])
+        out[i + 1] = cpu_share(user, system, idle)
+        users += user
+        systems += system
+        idles += idle
+    }
+    out[0] = cpu_share(users, systems, idles)
+    out[0].busy
+}
+
+@export("pulse_rate")
+pub fn rate(prev: u64, now: u64, seconds: f64) -> f64 {
+    if now < prev || seconds <= 0.0 { return -1.0 }
+    (now - prev).to_f64() / seconds
+}
+
+@repr(C) @derive(Copy)
+pub struct Sample {
+    // Continuous time includes sleep. Wall time is only for display.
+    pub time: f64
+    pub wall: f64
+    pub cpu: f64
+    pub memory: f64
+    pub gpu: f64
+    pub down: f64
+    pub up: f64
+}
+
+// Keep one chronological slice. The returned length includes the new sample.
+// The host drops the same prefix of immutable process snapshots.
+@export("pulse_append")
+pub fn append(mut history: [Sample], used: u64, next: Sample, seconds: f64) -> u64 {
+    if history.is_empty() || used > history.len() { return 0 }
+    let first: u64 = if used == history.len() { 1 } else { 0 }
+    while first < used && history[first].time < next.time - seconds { first += 1 }
+    let count = used - first
+    if first > 0 {
+        for i in 0..count { history[i] = history[first + i] }
+    }
+    history[count] = next
+    count + 1
+}
+
+// A gap has no owner. Never snap across sleep or into unmeasured history.
+priv fn nearest(history: [Sample], time: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = history.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if history[mid].time < time { lo = mid + 1 } else { hi = mid }
+    }
+    if lo > 0 && (lo == history.len() || time - history[lo - 1].time < history[lo].time - time) {
+        lo -= 1
+    }
+    if lo < history.len() && history[lo].time >= time - 0.75 && history[lo].time <= time + 0.75 {
+        return lo
+    }
+    history.len()
+}
+
+@export("pulse_value")
+pub fn value(sample: Sample, metric: u32) -> f64 {
+    match metric {
+        0 => sample.cpu
+        1 => sample.memory
+        2 => sample.gpu
+        3 if sample.down >= 0.0 && sample.up >= 0.0 => sample.down + sample.up
+        _ => -1.0
+    }
+}
+
+// In a dense view, several seconds can occupy one display point. Resolve
+// those ties by height, preserving the nearest timestamp on flat sections.
+@export("pulse_pick")
+pub fn pick(history: [Sample], metric: u32, time: f64, target: f64, radius: f64) -> u64 {
+    let best = nearest(history, time)
+    if best == history.len() || radius <= 0.5 { return best }
+    let v = value(history[best], metric)
+    if v < 0.0 { return best }
+    let distance = (v - target) * (v - target)
+    // At 15 minutes a pixel can cover a break in the series. Only use
+    // adjacent measurements on the same side of the break as the cursor.
+    let anchor = history[best].time
+    let first = if best > 0 { best - 1 } else { best }
+    let limit = std.num.min(best + 2, history.len())
+    for i in first..limit {
+        if history[i].time < anchor - 1.5 || history[i].time > anchor + 1.5 { continue }
+        if history[i].time < time - radius { continue }
+        if history[i].time > time + radius { break }
+        let candidate = value(history[i], metric)
+        if candidate < 0.0 { continue }
+        let d = (candidate - target) * (candidate - target)
+        if d < distance {
+            distance = d
+            best = i
+        }
+    }
+    best
+}
+
+// Most recent tie wins. An empty or entirely missing series has no peak.
+@export("pulse_peak")
+pub fn peak(history: [Sample], metric: u32, since: f64, until: f64) -> u64 {
+    let best = history.len()
+    let highest: f64 = 0.0
+    for i in 0..history.len() {
+        let v = value(history[i], metric)
+        if history[i].time > until { break }
+        if history[i].time >= since && v >= highest {
+            highest = v
+            best = i
+        }
+    }
+    best
+}
+
+test "CPU wrap, all states, idle and missing counters" {
+    let a: Vec<u32> = [4294967295, 0, 0, 0]
+    let b: Vec<u32> = [1, 2, 6, 0]
+    let cores = [cpu_share(0, 0, 0) for _ in 0..2]
+    assert update(a, b, mut cores) == 40.0
+    assert cores[1].user == 20.0 && cores[1].system == 20.0
+    assert update(b, [1, 2, 8, 0], mut cores) == 0.0
+    assert update(b, [1, 2, 6, 9], mut cores) == 100.0
+    assert cores[0].user == 100.0
+    assert update(b, b, mut cores) < 0.0
+    assert update([], b, mut cores) < 0.0
+}
+
+test "CPU detail weights ticks and preserves missing cores" {
+    let a: Vec<u32> = [0 for _ in 0..12]
+    let b: Vec<u32> = [1, 1, 0, 0, 0, 2, 6, 0, 0, 0, 0, 0]
+    let out = [cpu_share(0, 0, 0) for _ in 0..4]
+    assert update(a, b, mut out) == 40.0
+    assert out[0].user == 10.0 && out[0].system == 30.0
+    assert out[1].busy == 100.0 && out[2].busy == 25.0 && out[3].busy < 0.0
+    assert update(b, a, mut out[0..3]) < 0.0
+    assert update([1, 2, 3], [3, 4, 5], mut out) < 0.0
+}
+
+test "rate accounts for timer drift and a counter reset" {
+    assert rate(50, 200, 1.5) == 100.0
+    assert rate(200, 200, 0.5) == 0.0
+    assert rate(200, 100, 1.0) < 0.0
+    assert rate(1, 2, 0.0) < 0.0
+}
+
+priv fn point(time: f64, cpu: f64) -> Sample {
+    Sample { time, wall: 100.0 + time, cpu, memory: 42.0, gpu: -1.0, down: 10.0, up: 20.0 }
+}
+
+test "evict by capacity and age, including across sleep" {
+    let h = [point(1.0, 90.0), point(2.0, 20.0), point(3.0, 60.0)]
+    assert append(mut h, 3, point(4.0, 10.0), 60.0) == 3
+    assert h[0].time == 2.0 && h[1].cpu == 60.0 && h[2].time == 4.0
+    assert append(mut h, 3, point(64.0, 9.0), 60.0) == 2
+    assert h[0].time == 4.0 && h[1].wall == 164.0
+    assert append(mut h, 2, point(200.0, 7.0), 60.0) == 1
+    assert h[0].cpu == 7.0
+}
+
+test "scrub to the closest actual sample, skip holes and find the visible peak" {
+    let h = [point(0.0, 90.0), point(1.1, 20.0), point(8.0, 20.0)]
+    assert nearest(h, 0.54) == 0
+    assert nearest(h, 0.56) == 1
+    assert nearest(h, 4.0) == h.len()
+    assert nearest(h, -1.0) == h.len()
+    assert nearest(h, 9.0) == h.len()
+    assert nearest([], 1.0) == 0
+    assert peak(h, 0, 0.0, 9.0) == 0 && peak(h, 0, 1.0, 9.0) == 2
+    assert peak(h, 0, 1.0, 7.0) == 1
+    assert peak(h, 2, 0.0, 9.0) == h.len()
+    assert value(h[1], 3) == 30.0
+}
+
+test "a narrow spike stays selectable in a dense view without filling in a gap" {
+    let h = [point(1.0, 10.0), point(2.0, 99.0), point(3.0, 10.0), point(6.0, 90.0)]
+    assert pick(h, 0, 2.8, 95.0, 1.2) == 1
+    assert pick(h, 0, 2.8, 9.0, 1.2) == 2
+    assert pick(h, 0, 2.8, 95.0, 0.1) == 2
+    assert pick(h, 0, 4.5, 95.0, 1.8) == h.len()
+    let gap = [point(1.0, 10.0), point(3.0, 90.0)]
+    assert pick(gap, 0, 1.6, 90.0, 1.5) == 0
+    assert pick(gap, 0, 2.4, 10.0, 1.5) == 1
+}

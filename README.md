@@ -1,0 +1,124 @@
+# Pulse
+
+**Your Mac’s heartbeat.** Pulse is a native macOS menu bar monitor. When your Mac slows down, point at the spike. The process list shows what was active at that moment, even if the app has since quit.
+
+<p align="center">
+  <img src="docs/pulse.png" width="464" alt="Pulse with the CPU peak selected at 10:41:36. A Swift compiler process that descended from Codex leads the list.">
+  <br>
+  <em>The native panel with demonstration data. The example contains no captured user activity.</em>
+</p>
+
+## Install
+
+Requires an **Apple silicon Mac (arm64)** with **macOS 15 or later**. The prebuilt app needs no compiler.
+
+### Homebrew
+
+```sh
+brew install cyriltovena/tap/pulse
+pulse
+```
+
+Use the **fully qualified formula**. Homebrew’s [`pulse` cask](https://formulae.brew.sh/cask/pulse) installs a different product (`com.egoist.pulse`) in `/Applications/Pulse.app`. This formula keeps the complete app in its own Homebrew prefix. Its launcher verifies the signature and bundle identifier (`dev.cyriltovena.pulse`) and opens that exact path. It leaves the Applications folder alone.
+
+If another command already uses the name `pulse`, avoid overwriting it. Open this copy directly.
+
+```sh
+open "$(brew --prefix cyriltovena/tap/pulse)/libexec/Pulse.app"
+```
+
+Click the red trace in the menu bar. Select **… → Open at Login** to start Pulse when you sign in. The option starts off. If macOS requests approval, use **Login Items Settings…** in the same menu.
+
+- Use `pulse --show` or `pulse --pin` to open the panel at launch. The pin keeps it visible when another app has focus.
+- Use `pulse --version` to check the version. Run `pulse --sample` to print a summary and exit.
+- To update, quit Pulse, run `brew update`, then run `brew upgrade cyriltovena/tap/pulse`.
+- To uninstall, turn off **Open at Login**, choose **… → Quit Pulse**, then run `brew uninstall cyriltovena/tap/pulse`.
+
+### Release archive
+
+Download the archive and its checksum from the same release. For version 0.1.0, use an empty folder and run these commands there.
+
+```sh
+shasum -a 256 -c pulse-0.1.0-macos-arm64.tar.gz.sha256 &&
+tar -xzf pulse-0.1.0-macos-arm64.tar.gz &&
+codesign --verify --deep --strict pulse-0.1.0-macos-arm64/Pulse.app &&
+open "$PWD/pulse-0.1.0-macos-arm64/Pulse.app"
+```
+
+The app has an ad hoc signature and no Apple notarization. The checksum verifies the download against the release. The signature checks bundle integrity. Neither establishes a verified developer identity. If macOS blocks launch, you can build from source. Keep the app in its own folder. To remove it, turn off **Open at Login**, quit Pulse and delete that folder.
+
+## Investigate a slowdown
+
+1. Select **CPU**, **Memory**, **GPU** or **Network**. Choose **1m**, **5m** or **15m**. A new session shows only the history it has collected.
+2. Point at the chart to preview a sample. Click or drag to hold it. **Peak** jumps to the highest visible value. The chart, four values and list share one timestamp. Live samples continue in the background.
+3. Press **←** or **→** to move one sample. Hold **Shift** to move ten. Switch metrics to compare the same instant.
+4. Click a row to inspect that process across time. Check its parent, children, ports or transfer rates. **Back to list** keeps the selected time.
+5. Click **Back to live** or press **Space**. **Esc** leaves search, detail or history, then hides the panel.
+
+Press **⌘F** to filter by name or process ID (PID). **Return** keeps the filter and restores timeline keys. **Esc** in the field clears it. Click a column heading to sort. Click it again to reverse the order. Missing values stay last.
+
+### Processes and agents
+
+**All** lists processes with readable counters. **Tree** shows the visible parent chain. Each row shows only that process’s own use. **Agents** includes recognized executables and their visible descendants. Its count covers the recognized executables.
+
+Pulse recognizes `codex`, `claude`, `cursor-agent`, `opencode`, `gemini`, `aider` and `copilot` by exact executable name. A **via** label requires a visible parent chain in that sample. Pulse never guesses from a generic runtime such as Node or Python.
+
+**Caution:** Stopping a process can discard unsaved work. **Force Kill** gives the process no chance to clean up.
+
+Click **Stop** on a live process row or in its detail view. Check the name, PID and parent. Choose **Cancel**, **Quit Process** (`SIGTERM`) or **Force Kill** (`SIGKILL`). A process can ignore the quit request. Pulse checks the user and start time and uses a kernel audit token to prevent signaling a reused PID. It refuses protected or stale targets. Actions apply to one process. History, app groups, containers and Pulse itself have no stop action.
+
+### CPU, memory and GPU
+
+- **CPU** shows the busy fraction of all logical cores. One fully occupied core on a 14-core Mac is about 7.1%. Process CPU uses the same denominator. The visible-process subtotal and the system chart use separate counters. Click **cores** for each core’s history. Select a core to see user, system and idle time. E and P mark efficiency and performance cores when available.
+- **Memory** estimates use from internal, wired and compressed pages, less purgeable pages. Process memory is the physical footprint that macOS reports. The process values do not sum to system memory.
+- **GPU** shows the busiest reported device. **GPU detail** shows device history, renderer, tiler, memory and core count where the driver supplies them. The driver may omit individual core loads. Process GPU time is measured in milliseconds per second. Parallel work can overlap, so the sum can exceed 1,000 ms/s. A driver-only client without a verified process identity is read-only.
+
+### Network
+
+**Traffic** ranks apps or individual processes by **Down** or **Up**. Pulse groups processes that share an app bundle identifier. A search for one helper still shows the full measured app total. Click a group to see its member processes. Choose **Processes** to see PIDs.
+
+The chart adds downloads and uploads on active Wi-Fi and Ethernet (`en`) interfaces. It excludes loopback, bridges and tunnels. The table uses external TCP and UDP counters from macOS `nettop`. These counters have different coverage and sampling times. App totals can differ from the chart. The first observation, a counter reset or an unmatched identity cannot supply a rate.
+
+**Ports** lists TCP listeners and unconnected, bound UDP sockets. Select **All**, **TCP** or **UDP**. Search by app, PID, port or binding. Combine terms such as `tcp :443` for an exact port or `pid:1234` for one process. Click **Port** to reverse the order.
+
+**Loopback** means a local address. **All IPs** means a wildcard address. **One IP** means a specific address. A binding does not establish external reachability. Pulse reads socket metadata without probes. The footer reports coverage. Permissions, rapid changes and a 40 ms scan budget can limit it.
+
+### Local Docker
+
+Docker starts off. Select **Docker → Monitor local Docker** to include future samples. The menu saves your choice. Queries can keep a virtual machine awake.
+
+Pulse uses the local Docker Engine API (v1.44) through `/var/run/docker.sock`, `~/.docker/run/docker.sock` or `~/.orbstack/run/docker.sock`. It refreshes the list about every five seconds and requests one-shot stats for up to 24 containers per sample within a combined 150 ms budget. It ignores remote contexts.
+
+**100% container CPU is one guest core.** Memory excludes inactive file cache where available. Do not add these readings to Mac process use. The main chart always shows the Mac.
+
+## Permissions and privacy
+
+Run Pulse as your normal user. It asks for no administrator rights, Accessibility, Screen Recording or Full Disk Access. macOS can hide counters and restrict process actions. Optional Docker access requires permission to use the local socket. macOS controls login item approval.
+
+A dash means a reading is unavailable. Pulse breaks the trace across missing data and intervals longer than 1.5 seconds. New processes need consecutive observations for rates. Very short tasks can escape detection. A simultaneous spike alone does not establish cause.
+
+History stays in memory. An inspected view holds its snapshot until you return to live data or hide the panel. Quitting discards all history. Pulse uses executable and app metadata for labels. It does not collect process arguments or environments. It discards Docker list payloads after extracting IDs. It retains no network addresses, destinations or packet contents. It sends no telemetry.
+
+## Build and test
+
+Use a logged-in Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.20](https://github.com/anomalyco/blood/releases/tag/v0.0.20). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
+
+```sh
+make test
+make run
+```
+
+The local app is `build/Pulse.app`. Quit it before you reopen a new build.
+
+- `make test` runs Blood tests, a real sample and native AppKit tests. Tests use loopback sockets and signal only disposable child processes. A test service exercises login settings without registration.
+- `make demo` renders the CPU and traffic examples in `build/demo/`. Only the test executable contains the demonstration data.
+- `make capture` records native test views in `build/` after about 32 seconds. **These captures contain real process names, IDs and open ports.** Review them before sharing.
+- `make release` runs the tests and creates a versioned archive and SHA-256 checksum in `dist/`. It verifies the extracted bundle, architecture, signature, version and sample command.
+
+AppKit draws the panel with native glass on macOS 26 and later when built with a compatible SDK. Earlier versions use a visual effect view. A serial worker reads Mach, process, network and IOKit counters about once per second. Blood computes deltas, time windows, selections, peaks, ancestry and rankings. It uses `std.slice.sort_by_key` for sorting and `std.json.Cursor` to extract container IDs.
+
+Metal renders the 3D heart and liquid surface at build time. Blood’s `motion` curves control the beat and recoil. Core Animation interpolates between samples. The heart responds to the selected activity, with CPU as the source in Memory. History and Reduce Motion disable the animation. There is no continuous render loop.
+
+## License
+
+[MIT](LICENSE) © 2026 Cyril Tovena. See the [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt). The system supplies the symbols and app icons in the interface.

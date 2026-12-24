@@ -1,0 +1,108 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+pub struct NetCounter {
+    pub start: u64
+    pub received: u64
+    pub sent: u64
+    pub pid: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct Traffic {
+    pub down: f64
+    pub up: f64
+    pub start: u64
+    pub pid: u32
+}
+
+// Read the numeric suffix of a nettop process summary from the right.
+// Neither the process name (which can contain punctuation) nor any text
+// from the helper enters history.
+priv fn counter(line: [u8], end: u64, delimiter: u8) -> (u64, u64) {
+    let i = end
+    while i > 0 && line[i - 1] >= '0' && line[i - 1] <= '9' { i -= 1 }
+    if i == 0 || i == end || line[i - 1] != delimiter { return (0, 0) }
+    let value: u64 = 0
+    for ch in line[i..end] {
+        let digit = (ch - '0').to_u64()
+        if value > (std.u64.MAX - digit) / 10 { return (0, 0) }
+        value = value * 10 + digit
+    }
+    (value, i - 1)
+}
+
+@export("pulse_net_counter")
+pub fn net_counter(line: [u8], processes: [Process], mut out: [NetCounter]) -> bool {
+    if out.is_empty() || line.is_empty() || line[line.len() - 1] != ',' { return false }
+    let (sent, tx) = counter(line, line.len() - 1, ',')
+    let (received, rx) = counter(line, tx, ',')
+    let (pid, dot) = counter(line, rx, '.')
+    if dot == 0 || pid == 0 || pid > 2147483647 { return false }
+    let i = find(processes, pid.to_u32())
+    if i == processes.len() { return false }
+    let process = processes[i]
+    out[0] = NetCounter { start: process.start, received, sent, pid: process.pid }
+    true
+}
+
+// Sort even the first observation. An exited process must never contribute
+// its byte totals to another process that inherited the same PID.
+@export("pulse_traffic")
+pub fn traffic(previous: [NetCounter], mut now: [NetCounter], seconds: f64, mut out: [Traffic]) -> u64 {
+    std.slice.sort_by_key(mut now) { row => row.pid }
+    if seconds <= 0.0 { return 0 }
+    let j: u64 = 0
+    let count: u64 = 0
+    for i in 0..now.len() {
+        let b = now[i]
+        while j < previous.len() && previous[j].pid < b.pid { j += 1 }
+        if j == previous.len() || count == out.len() { break }
+        let a = previous[j]
+        if a.pid != b.pid || a.start != b.start { continue }
+        // Reject ambiguous records in either snapshot.
+        if (i > 0 && now[i - 1].pid == b.pid) ||
+           (i + 1 < now.len() && now[i + 1].pid == b.pid) ||
+           (j + 1 < previous.len() && previous[j + 1].pid == b.pid) { continue }
+        let down = rate(a.received, b.received, seconds)
+        let up = rate(a.sent, b.sent, seconds)
+        if down < 0.0 || up < 0.0 { continue }
+        out[count] = Traffic { down, up, start: b.start, pid: b.pid }
+        count += 1
+    }
+    count
+}
+
+test "only numeric process summaries for known PIDs supply traffic data" {
+    let rows = [task(17, 1, 200, 0)]
+    let out = [NetCounter { start: 0, received: 0, sent: 0, pid: 0 }]
+    assert net_counter("app.name, helper.17,1252,542,", rows, mut out)
+    assert out[0].pid == 17 && out[0].start == 200 && out[0].received == 1252 && out[0].sent == 542
+    assert !net_counter("app.19,122,238,", rows, mut out)
+    assert !net_counter("app.17,1,-1,", rows, mut out)
+    assert !net_counter("app.17,,1,", rows, mut out)
+    assert !net_counter("app.17,13,18446744073709551616,", rows, mut out)
+    assert !net_counter("app.17,1,2", rows, mut out)
+    assert !net_counter("app.4294967313,22,22,", rows, mut out)
+}
+
+test "traffic rejects partial data, PID reuse, duplicate counters, resets and gaps" {
+    let a = NetCounter { start: 2, received: 50, sent: 10, pid: 17 }
+    let b = NetCounter { start: 4, received: 300, sent: 55, pid: 8 }
+    let prev = [a, b]
+    let out = [Traffic { down: 0.0, up: 0.0, start: 0, pid: 0 }; 2]
+    assert traffic([], mut prev, 0.0, mut out) == 0 && prev[0].pid == 8
+    let items = [b, a]
+    items[1].received += 24
+    items[1].sent += 15
+    assert traffic(prev, mut items, 0.5, mut out) == 2
+    assert out[0].down == 0.0 && out[1].pid == 17 && out[1].down == 48.0 && out[1].up == 30.0
+    items[0].start += 1
+    items[1].sent = 0
+    assert traffic(prev, mut items, 1.0, mut out) == 0
+    items[1] = items[0]
+    items[0].start = b.start
+    assert traffic(prev, mut items, 1.0, mut out) == 0
+    assert traffic(items, mut prev, 1.0, mut out) == 0
+    assert traffic(prev, mut items, 0.0, mut out) == 0
+}
