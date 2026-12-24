@@ -14,25 +14,6 @@ pub struct Process {
     pub parent_index: u32
 }
 
-// Docker exposes cumulative task time and aggregate guest CPU time. Match
-// the engine convention: 100% is one logical CPU inside the Linux guest.
-@export("pulse_container_cpu")
-pub fn container_cpu(before: u64, now: u64, system_before: u64, system_now: u64, cores: u32) -> f64 {
-    if cores == 0 || now < before || system_now <= system_before { return -1.0 }
-    let task_time = now - before
-    let total = system_now - system_before
-    if task_time > total { return -1.0 }
-    100.0 * cores.to_f64() * task_time.to_f64() / total.to_f64()
-}
-
-test "container CPU uses guest cores and rejects missing or reset counters" {
-    assert container_cpu(50, 250, 100, 900, 8) == 200.0
-    assert container_cpu(50, 50, 100, 900, 8) == 0.0
-    assert container_cpu(50, 49, 100, 900, 8) < 0.0
-    assert container_cpu(50, 60, 100, 100, 8) < 0.0
-    assert container_cpu(50, 60, 100, 200, 0) < 0.0
-}
-
 priv fn find(rows: [Process], pid: u32) -> u64 {
     let lo: u64 = 0
     let hi = rows.len()

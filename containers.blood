@@ -22,9 +22,7 @@ priv fn read_ids(src: [u8], mut ids: [u8]) -> i64 fails { std.json.Bad } {
         }
         count += 1
     }
-    for byte in src[list.offset()..src.len()] {
-        if byte != 32 && byte != 9 && byte != 10 && byte != 13 { return -1 }
-    }
+    if !list.at_end() { return -1 }
     count.to_i64()
 }
 
@@ -42,4 +40,136 @@ test "Docker IDs skip other fields, reject invalid paths and count beyond the ou
     assert container_ids("[", mut out) < 0
     assert container_ids("[] true", mut out) < 0
     assert !valid_id("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde/")
+}
+
+@repr(C) @derive(Copy)
+pub struct GuestCPU { pub ticks: u64, pub system: u64, pub cores: u32 }
+
+@repr(C) @derive(Copy)
+pub struct ContainerStats {
+    pub counters: GuestCPU
+    pub cpu: f64
+    pub memory: f64
+    pub name_len: u64
+}
+
+// A zero core count invalidates the baseline. A zero name length rejects
+// the whole reply, including any counters read before the error.
+priv fn empty_stats() -> ContainerStats {
+    ContainerStats { counters: GuestCPU { ticks: 0, system: 0, cores: 0 }, cpu: -1.0, memory: -1.0, name_len: 0 }
+}
+
+priv fn guest_counters(cpu: std.json.Cursor) -> GuestCPU fails { std.json.Bad } {
+    let ticks = cpu.field("cpu_usage")?.field("total_usage")?.as_u64()?
+    let system = cpu.field("system_cpu_usage")?.as_u64()?
+    let cores = cpu.field("online_cpus")?.as_u64()?
+    if cores > std.u32.MAX.to_u64() { return empty_stats().counters }
+    GuestCPU { ticks, system, cores: cores.to_u32() }
+}
+
+// Docker reports CPU relative to a single logical core of the Linux guest.
+priv fn guest_cpu(before: GuestCPU, now: GuestCPU) -> f64 {
+    if now.cores == 0 || before.cores != now.cores ||
+       now.ticks < before.ticks || now.system <= before.system { return -1.0 }
+    let task_time = now.ticks - before.ticks
+    let total = now.system - before.system
+    if task_time > total { return -1.0 }
+    100.0 * now.cores.to_f64() * task_time.to_f64() / total.to_f64()
+}
+
+priv fn guest_memory(memory: std.json.Cursor) -> f64 fails { std.json.Bad } {
+    let used = memory.field("usage")?.as_u64()?
+    let .Some(stats) = memory.opt_field("stats")? else { return used.to_f64() }
+    let inactive = stats.opt_u64("inactive_file")? ?? (stats.opt_u64("total_inactive_file")? ?? 0)
+    if inactive > used { -1.0 } else { (used - inactive).to_f64() }
+}
+
+priv fn read_stats(src: [u8], expected: [u8], before: GuestCPU, mut name: [u8]) -> ContainerStats fails { std.json.Bad } {
+    let fields = std.json.Cursor.new(src)
+    let result = empty_stats()
+    let identified = false
+    while true {
+        let .Some(field) = fields.next_field()? else { break }
+        if field.key_eq("id") {
+            if identified || !std.bytes.eq(field.value.as_str_raw()?, expected) { return empty_stats() }
+            identified = true
+        } else if field.key_eq("name") {
+            let text = field.value.as_str()?
+            let start: u64 = if text.starts_with("/") { 1 } else { 0 }
+            let bytes: [u8] = text
+            if result.name_len != 0 || bytes.len() == start || bytes.len() - start > name.len() {
+                return empty_stats()
+            }
+            result.name_len = std.slice.copy_from(mut name, bytes[start..bytes.len()])
+        } else if field.key_eq("cpu_stats") {
+            result.counters = (try guest_counters(field.value)).ok() ?? empty_stats().counters
+        } else if field.key_eq("memory_stats") {
+            result.memory = (try guest_memory(field.value)).ok() ?? -1.0
+        }
+    }
+    if !identified || result.name_len == 0 || !fields.at_end() { return empty_stats() }
+    result.cpu = guest_cpu(before, result.counters)
+    result
+}
+
+@export("pulse_container_stats")
+pub fn container_stats(src: [u8], expected: [u8], before: GuestCPU, mut name: [u8]) -> ContainerStats {
+    if !valid_id(expected) { return empty_stats() }
+    try { read_stats(src, expected, before, mut name)? } catch { std.json.Bad { .. } => empty_stats() }
+}
+
+test "guest CPU rejects a missing baseline, resets and changes to core count" {
+    let before = GuestCPU { ticks: 50, system: 100, cores: 8 }
+    let now = GuestCPU { ticks: 250, system: 900, cores: 8 }
+    assert guest_cpu(before, now) == 200.0 && guest_cpu(empty_stats().counters, now) < 0.0
+    now.cores = 4
+    assert guest_cpu(before, now) < 0.0
+    now.cores = 8
+    now.ticks = 50
+    assert guest_cpu(before, now) == 0.0
+    now.ticks = 49
+    assert guest_cpu(before, now) < 0.0
+    now.ticks = 60
+    now.system = 100
+    assert guest_cpu(before, now) < 0.0
+    now.system = 101
+    assert guest_cpu(before, now) < 0.0
+}
+
+test "Docker stats decode only the requested container and subtract inactive cache" {
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let before = GuestCPU { ticks: 10, system: 100, cores: 8 }
+    let name: Vec<u8> = [0 for _ in 0..32]
+    let input = r#"{"name":"\/t\u00e9st","other":[{"id":"ignored"}],"memory_stats":{"stats":{"total_inactive_file":5},"usage":25},"cpu_stats":{"cpu_usage":{"total_usage":160},"online_cpus":8,"system_cpu_usage":900},"id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#
+    let row = container_stats(input, id, before, mut name)
+    assert row.cpu == 150.0 && row.memory == 20.0 && row.counters.ticks == 160
+    assert std.bytes.eq(name[0..row.name_len], "tést")
+    assert container_stats(input, id, before, mut name[0..2]).name_len == 0
+    let other = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    assert container_stats(input, other, before, mut name).name_len == 0
+    assert container_stats("{}", id, before, mut name).name_len == 0
+    assert container_stats("{", id, before, mut name).name_len == 0
+    let trailing = input.clone()
+    trailing.push(" []")
+    assert container_stats(trailing, id, before, mut name).name_len == 0
+}
+
+test "a malformed guest metric does not invent a baseline or hide the other metric" {
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let name: Vec<u8> = [0 for _ in 0..32]
+    let input = r#"{"id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","name":"job","cpu_stats":{"cpu_usage":{"total_usage":true},"online_cpus":8,"system_cpu_usage":200},"memory_stats":{"usage":25,"stats":{"inactive_file":2,"total_inactive_file":9}}}"#
+    let row = container_stats(input, id, empty_stats().counters, mut name)
+    assert row.name_len == 3 && row.memory == 23.0 && row.cpu < 0.0 && row.counters.cores == 0
+    let bad = r#"{"id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","name":"job","cpu_stats":null,"memory_stats":{"usage":1,"stats":{"inactive_file":2}}}"#
+    let partial = container_stats(bad, id, row.counters, mut name)
+    assert partial.name_len == 3 && partial.memory < 0.0 && partial.cpu < 0.0
+}
+
+test "guest counters reject overflow and preserve large integer differences" {
+    let bad = std.json.Cursor.new(r#"{"cpu_usage":{"total_usage":1},"system_cpu_usage":4,"online_cpus":4294967297}"#)
+    assert ((try guest_counters(bad)).ok() ?? empty_stats().counters).cores == 0
+    let overflow = std.json.Cursor.new(r#"{"usage":18446744073709551616}"#)
+    assert (try guest_memory(overflow)).ok() is .None
+    let precise = std.json.Cursor.new(r#"{"usage":9007199254740993,"stats":{"inactive_file":9007199254740992}}"#)
+    assert (try guest_memory(precise)).ok() == .Some(1.0)
 }

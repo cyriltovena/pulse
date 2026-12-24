@@ -22,42 +22,24 @@ static NSString *localSocket(void) {
     return nil;
 }
 
-static NSDictionary *dictionary(id data) {
-    return [data isKindOfClass:NSDictionary.class] ? data : nil;
-}
-
-static NSNumber *counter(id data) {
-    return [data isKindOfClass:NSNumber.class] && [data doubleValue] >= 0 ? data : nil;
-}
-
 @implementation PUContainer {
-    uint64_t _ticks, _system;
-    uint32_t _cores;
+    pulse_GuestCPU _counters;
 }
-- (instancetype)initWithStats:(NSDictionary *)stats previous:(PUContainer *)previous {
+- (instancetype)initWithReply:(NSData *)body identifier:(NSString *)key previous:(PUContainer *)previous {
     if (!(self = [super init])) return nil;
-    NSString *name = stats[@"name"];
-    NSString *identifier = stats[@"id"];
-    if (![name isKindOfClass:NSString.class] || ![identifier isKindOfClass:NSString.class]) return nil;
-    _identifier = identifier;
-    _name = [name hasPrefix:@"/"] ? [name substringFromIndex:1] : name;
-    _cpu = _memory = -1;
-    NSDictionary *cpu = dictionary(stats[@"cpu_stats"]);
-    NSNumber *ticks = counter(dictionary(cpu[@"cpu_usage"])[@"total_usage"]);
-    NSNumber *system = counter(cpu[@"system_cpu_usage"]);
-    if (ticks && system) {
-        _ticks = ticks.unsignedLongLongValue;
-        _system = system.unsignedLongLongValue;
-        _cores = counter(cpu[@"online_cpus"]).unsignedIntValue;
-        if (previous && _cores == previous->_cores && [_identifier isEqual:previous.identifier])
-            _cpu = pulse_container_cpu(previous->_ticks, _ticks, previous->_system, _system, _cores);
-    }
-    NSDictionary *memory = dictionary(stats[@"memory_stats"]);
-    NSDictionary *fields = dictionary(memory[@"stats"]);
-    NSNumber *bytes = counter(memory[@"usage"]);
-    NSNumber *inactive = counter(fields[@"inactive_file"]) ?: counter(fields[@"total_inactive_file"]);
-    if (bytes && bytes.doubleValue >= inactive.doubleValue)
-        _memory = bytes.doubleValue - inactive.doubleValue;
+    pulse_GuestCPU before = [previous.identifier isEqual:key] ? previous->_counters : (pulse_GuestCPU){0};
+    // A decoded UTF-8 name never exceeds the bounded JSON reply.
+    NSMutableData *name = [NSMutableData dataWithLength:body.length];
+    const uint8_t *identifier = (const uint8_t *)key.UTF8String;
+    pulse_ContainerStats stats = pulse_container_stats(body.bytes, body.length, identifier,
+        [key lengthOfBytesUsingEncoding:NSUTF8StringEncoding], &before, name.mutableBytes, name.length);
+    if (!stats.name_len) return nil;
+    _identifier = key;
+    _name = [[NSString alloc] initWithBytes:name.bytes length:stats.name_len encoding:NSUTF8StringEncoding];
+    if (!_name) return nil;
+    _counters = stats.counters;
+    _cpu = stats.cpu;
+    _memory = stats.memory;
     return self;
 }
 @end
@@ -149,13 +131,12 @@ static NSNumber *counter(id data) {
     if (time - _last > PUGapSeconds) _previous = nil;
     NSMutableDictionary *next = [NSMutableDictionary dictionary];
     NSMutableArray *rows = [NSMutableArray array];
-    for (NSString *key in _ids) {
+    for (NSString *key in _ids) @autoreleasepool {
         NSString *path = [NSString stringWithFormat:@"containers/%@/stats?stream=false&one-shot=true", key];
         NSData *body = [self get:path];
         if (!body) continue;
-        NSDictionary *stats = dictionary([NSJSONSerialization JSONObjectWithData:body options:0 error:nil]);
-        PUContainer *row = [[PUContainer alloc] initWithStats:stats previous:_previous[key]];
-        if (![row.identifier isEqual:key]) continue;
+        PUContainer *row = [[PUContainer alloc] initWithReply:body identifier:key previous:_previous[key]];
+        if (!row) continue;
         next[key] = row;
         [rows addObject:row];
     }

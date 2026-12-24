@@ -119,7 +119,9 @@ The local app is `build/Pulse.app`. Quit it before you reopen a new build.
 
 Blood calls AppKit directly through `@objc` and `@objc_class`. It builds the menu, toolbar, metric cards and filter buttons, positions the panel and selects the sort order. Objective-C owns the windows and views, receives system events and draws the charts. The panel uses native glass on macOS 26 and later with a compatible SDK and a visual effect view on earlier systems.
 
-A serial worker reads Mach, process, network and IOKit counters about once per second. Blood computes deltas, time windows, selections, peaks, ancestry and rankings. It prepares each visible chart series and its scale in one call, including gaps. It uses `std.slice.sort_by_key` for sorting and `std.json.Cursor` to extract container IDs.
+A serial worker reads Mach, process, network and IOKit counters about once per second. Blood computes deltas and prepares each visible chart series and its scale, including gaps. It uses `std.slice.partition_point` to find samples when you scrub or step through history. AppKit keeps the selected frames until you return to live data.
+
+Foundation matches localized process names. Blood uses `std.slice.sort_by_key` to rank processes, order whole branches and keep the parents of search results. AppKit creates process objects on demand. For local Docker, Blood reads IDs and counters with `std.json.Cursor` and calculates guest CPU and memory use.
 
 Metal renders the 3D heart and liquid surface at build time. Blood’s `motion` curves control the beat and recoil. Core Animation interpolates between samples. The heart responds to the selected activity, with CPU as the source in Memory. History and Reduce Motion disable the animation. There is no continuous render loop.
 

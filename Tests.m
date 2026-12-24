@@ -86,24 +86,35 @@ static void testLogin(PUTestPulse *app) {
 @end
 
 @interface PUContainer (Test)
-- (instancetype)initWithStats:(NSDictionary *)stats previous:(PUContainer *)previous;
+- (instancetype)initWithReply:(NSData *)body identifier:(NSString *)key previous:(PUContainer *)previous;
 @end
 
+static PUContainer *container(NSDictionary *stats, PUContainer *previous) {
+    NSData *body = [NSJSONSerialization dataWithJSONObject:stats options:0 error:NULL];
+    return [[PUContainer alloc] initWithReply:body identifier:stats[@"id"] previous:previous];
+}
+
 static void testContainers(void) {
-    NSMutableDictionary *stats = [@{@"name": @"/worker", @"id": @"test-id",
+    NSMutableDictionary *stats = [@{@"name": @"/worker", @"id": [NSString stringWithFormat:@"%064d", 1],
        @"cpu_stats": @{@"cpu_usage": @{@"total_usage": @10}, @"system_cpu_usage": @100, @"online_cpus": @8},
        @"memory_stats": @{@"usage": @1024, @"stats": @{@"inactive_file": @24}}} mutableCopy];
-    PUContainer *a = [[PUContainer alloc] initWithStats:stats previous:nil];
+    PUContainer *a = container(stats, nil);
     assert([a.name isEqual:@"worker"] && a.cpu < 0 && a.memory == 1000);
     stats[@"cpu_stats"] = @{@"cpu_usage": @{@"total_usage": @160}, @"system_cpu_usage": @900, @"online_cpus": @8};
-    PUContainer *b = [[PUContainer alloc] initWithStats:stats previous:a];
+    PUContainer *b = container(stats, a);
     assert(b.cpu == 150);
-    stats[@"id"] = @"replaced";
+    NSData *body = [NSJSONSerialization dataWithJSONObject:stats options:0 error:NULL];
+    stats[@"id"] = [NSString stringWithFormat:@"%064d", 2];
+    assert(![[PUContainer alloc] initWithReply:body identifier:stats[@"id"] previous:a]);
     stats[@"memory_stats"] = NSNull.null;
-    PUContainer *c = [[PUContainer alloc] initWithStats:stats previous:a];
-    assert(c.cpu < 0 && c.memory < 0);
+    PUContainer *c = container(stats, a);
+    assert(c && c.cpu < 0 && c.memory < 0);
+    stats[@"name"] = @"/worker-2";
+    stats[@"cpu_stats"] = @{@"cpu_usage": @{@"total_usage": @170}, @"system_cpu_usage": @1000, @"online_cpus": @8};
+    PUContainer *d = container(stats, c);
+    assert([d.name isEqual:@"worker-2"] && d.cpu == 80 && d.memory < 0);
     stats[@"name"] = NSNull.null;
-    assert(![[PUContainer alloc] initWithStats:stats previous:a]);
+    assert(!container(stats, a));
     puts("PASS  Guest CPU, file cache, replaced container and unavailable statistics");
 }
 
@@ -676,12 +687,12 @@ static void testContainerOrder(void) {
         NSMutableDictionary *stats = [@{@"name": @[@"small", @"large", @"missing"][i],
             @"id": [NSString stringWithFormat:@"%064d", i],
             @"cpu_stats": @{@"cpu_usage": @{@"total_usage": @0}, @"system_cpu_usage": @100, @"online_cpus": @2}} mutableCopy];
-        PUContainer *base = [[PUContainer alloc] initWithStats:stats previous:nil];
+        PUContainer *base = container(stats, nil);
         if (i < 2) {
             stats[@"cpu_stats"] = @{@"cpu_usage": @{@"total_usage": @(40 - i * 10)}, @"system_cpu_usage": @200, @"online_cpus": @2};
             stats[@"memory_stats"] = @{@"usage": @((i + 1) * 1048576)};
         }
-        [boxes addObject:[[PUContainer alloc] initWithStats:stats previous:base]];
+        [boxes addObject:container(stats, base)];
     }
     PUFrame *f = frame(2, 1);
     [f setDocker:[[PUDockerSample alloc] initWithRows:boxes listed:3]];

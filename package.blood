@@ -6,7 +6,7 @@ Package {
             "pulse_update", "pulse_rate", "pulse_append",
             "pulse_value", "pulse_plot", "pulse_peak", "pulse_processes", "pulse_rank",
             "pulse_live", "pulse_resize", "pulse_inspect", "pulse_select_peak", "pulse_step",
-            "pulse_container_cpu", "pulse_container_ids", "pulse_beat", "pulse_gpu_time",
+            "pulse_container_ids", "pulse_container_stats", "pulse_beat", "pulse_gpu_time",
             "pulse_net_counter", "pulse_traffic",
             "NSString", "stringWithUTF8String:", "sel_registerName", "setTarget:", "setAction:",
             "setTitle:", "setHidden:", "NSMenuItem", "separatorItem", "addItem:",
