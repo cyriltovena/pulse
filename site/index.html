@@ -40,6 +40,7 @@
         <div class="panel">
           <div class="bar"><span class="heart"></span><strong>Pulse</strong>
             <span class="sample">Sample data</span>
+            <button id="release" hidden>Resume</button>
             <button id="peak">↗ Peak</button>
           </div>
           <div id="metrics" role="group" aria-label="Choose a metric"></div>
@@ -64,10 +65,10 @@
             <input id="time" type="range" min="0" max="60" value="36" aria-label="Sample time" aria-describedby="hint">
           </div>
           <div class="axis"><span>10:41:00</span><output id="reading" for="time"></output><span>10:42:00</span></div>
-          <div class="labels"><b>Processes</b><span id="unit"></span></div>
+          <div class="labels"><b>Processes</b><span id="unit"></span><span class="up">Up</span></div>
           <ol id="rows"></ol>
         </div>
-        <p id="hint">Drag across the chart or use <kbd>←</kbd> <kbd>→</kbd> to step through time.</p>
+        <p id="hint">Drag to hold a sample. Use <kbd>←</kbd> <kbd>→</kbd> to step through time.</p>
       </div>
     </section>
     <section class="details">

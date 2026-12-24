@@ -1,34 +1,32 @@
 const el = id => document.getElementById(id)
 const time = el('time')
-const names = ['swift-frontend', 'Xcode', 'Safari', 'Simulator']
-const icons = ['<>', 'X', 'S', '◫']
-
-// One minute of fictional activity. Build each total from the same processes
-// shown below the chart, plus a small background load.
-function sample(t) {
-  const pulse = (center, width) => Math.exp(-(((t - center) / width) ** 2))
-  const build = pulse(36, 4.7) + .36 * pulse(16, 1.8)
-  const browse = pulse(9, 2.4) + .65 * pulse(53, 1.2)
-  const render = pulse(43, 3) + .4 * pulse(19, 1.6)
-  const noise = Math.abs(Math.sin(t * 1.57) * Math.cos(t * .75))
-  return [
-    [48 * build, 3 + 17 * build + 4 * noise, 2 + 17 * browse, 2 + 22 * render + 5 * build],
-    [1.8 * build, 2.2 + 1.5 * build, 1.4 + 1.1 * browse, .8 + 1.3 * render + t / 60],
-    [1 * build, 4 + 20 * build, 3 + 28 * browse + 7 * noise, 2 + 64 * render],
-    [.1 * build, .2 + 2.3 * build, .2 + 8.5 * browse, .1 + 1.3 * render]
-  ]
-}
-const minute = Array.from({length: 61}, (_, t) => sample(t))
+// Match the one-minute sample in Tests.m (captureDemo and PUDemoFrame).
+const cpu = [
+  13,16,11,12,14,21,17,26,19,14,11,18,15,17,28,41,52,33,38,22,
+  17,13,16,14,11,21,16,23,18,22,38,62,49,56,70,65,88,74,81,65,
+  48,37,45,28,19,15,24,18,15,19,14,12,31,39,23,16,19,15,12,16,14
+]
+const memory = cpu.map((v,t) => 12.2 + t * .018 + .035 * v + .10 * Math.sin(t))
+const gpu = cpu.map((_,t) => 7 + 2 * Math.cos(t * .6) + .42 * cpu[(t + 2) % cpu.length])
+const down = cpu.map((_,t) => 120 + 4400 * Math.exp(-(((t-13)/2)**2)) + 2300 * Math.exp(-(((t-36)/5)**2)))
+const up = cpu.map(v => 4.7 * v)
+const network = down.map((v,t) => (v + up[t]) / 1000)
 const metrics = [
-  ['CPU', '%', '#ff5667', 11],
-  ['Memory', 'GiB', '#b69afe', 5.7],
-  ['GPU', '%', '#54e2c6', 3],
-  ['Network', 'MB/s', '#61bfff', .5]
-].map(([label, unit, color, background], index) => {
-  const values = minute.map(row => row[index].reduce((a,b) => a+b, background))
-  const max = Math.max(...values)
-  return {label, unit, color, values, peak: values.indexOf(max), max}
-})
+  {label:'CPU', unit:'%', color:'#ff5667', values:cpu,
+    rows: t => [['swift-frontend',38.2], ['Xcode',14.6], ['Safari',8.3]].map(([name,v]) => [name, v * cpu[t] / 88])},
+  {label:'Memory', unit:'GiB', color:'#b69afe', values:memory,
+    rows: () => [['Xcode',2690/1024], ['swift-frontend',1820/1024], ['Safari',1350/1024]]},
+  // The native sample has no GPU process counters. Illustrate GPU time
+  // separately from the whole-device utilization shown on the chart.
+  {label:'GPU', unit:'%', rowUnit:'ms/s', color:'#54e2c6', values:gpu,
+    rows: t => [['Simulator',gpu[t]*5.4], ['Safari',gpu[t]*2.1], ['Xcode',gpu[t]*1.3]]},
+  {label:'Network', unit:'MB/s', rowUnit:'KB/s', color:'#61bfff', values:network,
+    rows: t => [['Safari',down[t]*.72,up[t]*.1], ['Xcode',down[t]*.12,up[t]*.6], ['Mail',down[t]*.08,up[t]*.2]]}
+]
+for (const metric of metrics) {
+  metric.max = Math.max(...metric.values)
+  metric.peak = metric.values.indexOf(metric.max)
+}
 
 const buttons = []
 let active = 0
@@ -48,14 +46,14 @@ function showTime(t) {
   el('point').style.top = y(metric, metric.values[t]) / 180 * 100 + '%'
   el('cursor').setAttribute('d', 'M' + t * 10 + ' 10v160')
 
-  const values = minute[t][active]
-  const order = names.map((_, i) => i).sort((a,b) => values[b] - values[a])
-  order.slice(0,3).forEach((i, rank) => {
+  const rows = metric.rows(t)
+  rows.forEach(([name, value, upload], rank) => {
     const row = el('rows').children[rank]
-    row.querySelector('i').textContent = icons[i]
-    row.querySelector('div').textContent = names[i]
-    row.querySelector('b').textContent = values[i].toFixed(1) + ' ' + metric.unit
-    row.style.setProperty('--value', 100 * values[i] / values[order[0]] + '%')
+    row.querySelector('i').textContent = name === 'swift-frontend' ? '<>' : name[0]
+    row.querySelector('div').textContent = name
+    row.querySelector('b').textContent = value.toFixed(1) + ' ' + (metric.rowUnit || metric.unit)
+    row.querySelector('strong').textContent = upload == null ? '' : upload.toFixed(1) + ' KB/s'
+    row.style.setProperty('--value', 100 * value / rows[0][1] + '%')
   })
 }
 
@@ -66,7 +64,8 @@ function select(index) {
   el('demo').style.setProperty('--accent', metric.color)
   el('trace').setAttribute('d', path(metric))
   el('area').setAttribute('d', path(metric) + ' V170 H0 Z')
-  el('unit').textContent = metric.label
+  el('demo').classList.toggle('traffic', metric.values === network)
+  el('unit').textContent = metric.values === network ? 'Down' : metric.label
   showTime(time.valueAsNumber)
 }
 
@@ -79,12 +78,27 @@ metrics.forEach((metric, i) => {
   buttons.push(button)
   el('metrics').append(button)
 })
-el('rows').innerHTML = '<li><i aria-hidden="true"></i><div></div><span></span><b></b></li>'.repeat(3)
+el('rows').innerHTML = '<li><i aria-hidden="true"></i><div></div><span></span><b></b><strong></strong></li>'.repeat(3)
 select(0)
-el('peak').onclick = () => showTime(metrics[active].peak)
-time.oninput = () => showTime(time.valueAsNumber)
+function hold() {
+  el('release').hidden = false
+  time.focus({preventScroll:true})
+}
+el('peak').onclick = () => {
+  showTime(metrics[active].peak)
+  hold()
+}
+el('release').onclick = () => {
+  el('release').hidden = true
+  time.focus({preventScroll:true})
+}
+time.onpointerdown = hold
+time.oninput = () => {
+  hold()
+  showTime(time.valueAsNumber)
+}
 time.onpointermove = event => {
-  if (event.pointerType === 'mouse' && !event.buttons) {
+  if (event.pointerType === 'mouse' && el('release').hidden && !event.buttons) {
     const rect = time.getBoundingClientRect()
     showTime(Math.round(60 * (event.clientX - rect.left) / rect.width))
   }
