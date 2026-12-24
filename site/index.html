@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pulse — Your Mac’s heartbeat</title>
+  <meta name="description" content="Find the process behind a spike in CPU, memory, GPU or network use. Try Pulse, a native Mac menu bar monitor built with Blood.">
+  <meta name="theme-color" content="#0e0a0c">
+  <link rel="icon" href="pulse.png">
+  <link rel="stylesheet" href="pulse.css">
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="pulse.png" alt="" width="50" height="50">Pulse</a>
+    <nav>
+      <a href="#demo">Try it</a>
+      <a href="#install">Install</a>
+      <a class="source" href="https://github.com/cyriltovena/pulse">GitHub <span>↗</span></a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div class="intro">
+        <p class="eyebrow"><svg viewBox="0 0 42 21" aria-hidden="true"><path d="M1 12H10L14 7L18 19L23 2L27 12H32L35 9L38 12H41"/></svg> macOS menu bar monitor</p>
+        <h1>Your Mac’s<br><em>heartbeat.</em></h1>
+        <p class="lead">What made your Mac slow down? Point at a spike to see which processes were active, even after they quit.</p>
+        <div class="install" id="install">
+          <div class="shell">
+            <code id="brew">brew install cyriltovena/tap/pulse</code>
+            <button type="button" id="copy" aria-label="Copy Homebrew command" title="Copy Homebrew command">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4Q15 3 14 3H5Q3 3 3 5V14Q3 16 5 16"/></svg>
+            </button>
+          </div>
+          <div class="requirements">Apple silicon · macOS 15+ <a href="https://github.com/cyriltovena/pulse#install">Install guide ↗</a></div>
+          <div id="feedback" role="status"></div>
+        </div>
+      </div>
+      <div id="demo">
+        <div class="panel">
+          <div class="bar"><span class="heart"></span><strong>Pulse</strong>
+            <span class="sample">Sample data</span>
+            <button id="peak">↗ Peak</button>
+          </div>
+          <div id="metrics" role="group" aria-label="Choose a metric"></div>
+          <div class="chart">
+            <svg id="plot" viewBox="0 0 600 180" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="tint" x2="0" y2="100%">
+                  <stop stop-color="currentColor" stop-opacity=".85"/>
+                  <stop offset="1" stop-color="currentColor" stop-opacity=".07"/>
+                </linearGradient>
+                <clipPath id="clip"><path id="area"/></clipPath>
+              </defs>
+              <path class="grid" d="M0 10H600M0 50H600M0 90H600M0 130H600M0 170H600M100 10V170M200 10V170M300 10V170M400 10V170M500 10V170"/>
+              <g clip-path="url(#clip)">
+                <image href="liquid.png" width="600" height="180" preserveAspectRatio="none" opacity=".34"/>
+                <rect width="600" height="180" fill="url(#tint)"/>
+              </g>
+              <path id="trace"/>
+              <path id="cursor"/>
+            </svg>
+            <span id="point"></span>
+            <input id="time" type="range" min="0" max="60" value="36" aria-label="Sample time" aria-describedby="hint">
+          </div>
+          <div class="axis"><span>10:41:00</span><output id="reading" for="time"></output><span>10:42:00</span></div>
+          <div class="labels"><b>Processes</b><span id="unit"></span></div>
+          <ol id="rows"></ol>
+        </div>
+        <p id="hint">Drag across the chart or use <kbd>←</kbd> <kbd>→</kbd> to step through time.</p>
+      </div>
+    </section>
+    <section class="details">
+      <div>
+        <p class="eyebrow">Inside the Mac app</p>
+        <h2>Follow the <em>spike.</em></h2>
+      </div>
+      <ol>
+        <li><h3>Rewind up to 15 minutes</h3><p>Hold a moment in the chart. Pulse keeps new samples in the background while you inspect the old ones.</p></li>
+        <li><h3>Trace a process to its parent</h3><p>Open Tree to see who started a compiler or script. Switch to Agents to find work from Codex, Claude and other tools.</p></li>
+        <li><h3>Find a busy port</h3><p>Search for <code>tcp :443</code> in Ports to see which process listens on that port.</p></li>
+      </ol>
+    </section>
+  </main>
+  <footer>
+    <span>Built with <a href="https://blood-lang.org/">Blood</a> by <a href="https://github.com/cyriltovena">Cyril Tovena</a></span>
+    <a href="https://github.com/cyriltovena/pulse/releases/latest">Mac release ↗</a>
+  </footer>
+</body>
+</html>

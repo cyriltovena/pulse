@@ -1,5 +1,7 @@
 # Pulse
 
+**[Try the interactive Pulse demo →](https://pulse-mac-seven.vercel.app/)**
+
 **Your Mac’s heartbeat.** Pulse is a native macOS menu bar monitor. When your Mac slows down, point at the spike. The process list shows what was active at that moment, even if the app has since quit.
 
 <p align="center">
