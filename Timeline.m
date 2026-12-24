@@ -2,92 +2,56 @@
 
 @implementation PUTimeline {
     PUHistory *_snapshot;
-    NSUInteger _selection;
-    double _cursorTime, _windowEnd;
+    pulse_Window _window;
 }
 - (instancetype)init {
     if ((self = [super init])) {
         _live = [PUHistory new];
-        _range = 60;
+        _window.range = 60;
     }
     return self;
 }
 - (PUHistory *)history { return _snapshot ?: _live; }
+- (pulse_Window)currentWindow {
+    return _snapshot ? _window : pulse_live(_live.samples, _live.count, _window.range);
+}
 - (BOOL)inspecting { return _snapshot != nil; }
-- (NSUInteger)index { return _snapshot ? _selection : (_live.count ? _live.count - 1 : NSNotFound); }
+- (BOOL)locked { return _snapshot && _window.locked; }
+- (NSUInteger)index { return self.history.count ? self.currentWindow.index : NSNotFound; }
 - (PUFrame *)frame { return [self.history frameAt:self.index]; }
-- (double)cursor { return _snapshot ? _cursorTime : self.end; }
-- (double)end {
-    if (_snapshot) return _windowEnd;
-    return _live.count ? _live.samples[_live.count - 1].time : 0;
-}
-- (double)start {
-    PUHistory *h = self.history;
-    // The range limits the view. Fit a short session to the available width.
-    double duration = h.count ? self.end - h.samples[0].time : 0;
-    return self.end - MIN(_range, MAX(duration, 12));
-}
+- (double)cursor { return self.currentWindow.cursor; }
+- (double)end { return self.currentWindow.end; }
+- (double)start { return self.currentWindow.start; }
+- (double)range { return _window.range; }
 - (NSUInteger)peak {
     PUHistory *h = self.history;
-    NSUInteger index = pulse_peak(h.samples, h.count, _metric, self.start, self.end);
+    pulse_Window window = self.currentWindow;
+    NSUInteger index = pulse_peak(h.samples, h.count, _metric, window.start, window.end);
     return index == h.count ? NSNotFound : index;
 }
-- (void)revealSelection {
-    if (!_snapshot) return;
-    if (_cursorTime < self.start || _cursorTime > self.end) {
-        double last = _snapshot.samples[_snapshot.count - 1].time;
-        _windowEnd = MIN(last, _cursorTime + _range / 2);
-    }
-}
 - (void)setRange:(double)range {
-    _range = range;
-    if (_snapshot) {
-        _windowEnd = _snapshot.samples[_snapshot.count - 1].time;
-        [self revealSelection];
-    }
+    if (_snapshot) pulse_resize(_snapshot.samples, _snapshot.count, &_window, range);
+    else _window.range = range;
 }
-- (void)selectIndex:(NSUInteger)index time:(double)time lock:(BOOL)lock {
-    if (!_snapshot) {
-        _windowEnd = self.end;
-        _snapshot = [_live copy];
-    }
-    _locked = lock;
-    _selection = index;
-    _cursorTime = _selection < _snapshot.count ? _snapshot.samples[_selection].time : time;
-    [self revealSelection];
+- (void)hold:(pulse_Window)window {
+    // Freeze the frames and numeric history together on the first selection.
+    if (!_snapshot) _snapshot = [_live copy];
+    _window = window;
 }
 - (void)inspect:(double)time target:(double)value radius:(double)radius lock:(BOOL)lock {
     PUHistory *h = self.history;
-    if (!h.count || (_locked && !lock)) return;
-    // Restrict the search before snapping. A reading just outside the plot
-    // must not pull the cursor across a sleep gap or move the time window.
-    double start = self.start, end = self.end;
-    NSUInteger first = 0, limit = h.count;
-    while (first < limit && h.samples[first].time < start) first++;
-    while (limit > first && h.samples[limit - 1].time > end) limit--;
-    NSUInteger offset = pulse_pick(h.samples + first, limit - first, _metric, time, value, radius);
-    NSUInteger index = first + offset < limit ? first + offset : h.count;
-    [self selectIndex:index time:time lock:lock];
+    pulse_Window window = self.currentWindow;
+    if (pulse_inspect(h.samples, h.count, &window, _metric, time, value, radius, lock)) [self hold:window];
 }
 - (void)selectPeak {
-    NSUInteger i = self.peak;
-    if (i != NSNotFound) [self selectIndex:i time:self.history.samples[i].time lock:YES];
+    PUHistory *h = self.history;
+    pulse_Window window = self.currentWindow;
+    if (pulse_select_peak(h.samples, h.count, &window, _metric)) [self hold:window];
 }
 - (void)step:(NSInteger)amount {
     PUHistory *h = self.history;
-    if (!h.count) return;
-    NSInteger i = self.index;
-    if (i == (NSInteger)h.count) {
-        // The cursor is in a gap. Step from its nearest edge in this direction.
-        i = 0;
-        while (i < (NSInteger)h.count && h.samples[i].time < _cursorTime) i++;
-        if (amount > 0) i--;
-    }
-    i = MAX(0, MIN((NSInteger)h.count - 1, i + amount));
-    [self selectIndex:i time:h.samples[i].time lock:YES];
+    pulse_Window window = self.currentWindow;
+    if (pulse_step(h.samples, h.count, &window, amount)) [self hold:window];
 }
-- (void)goLive {
-    _snapshot = nil;
-    _locked = NO;
-}
+- (void)goLive { _snapshot = nil; }
 @end

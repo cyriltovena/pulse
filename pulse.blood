@@ -83,12 +83,7 @@ pub fn append(mut history: [Sample], used: u64, next: Sample, seconds: f64) -> u
 
 // A gap has no owner. Never snap across sleep or into unmeasured history.
 priv fn nearest(history: [Sample], time: f64) -> u64 {
-    let lo: u64 = 0
-    let hi = history.len()
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if history[mid].time < time { lo = mid + 1 } else { hi = mid }
-    }
+    let lo = std.slice.partition_point(history, { s => s.time < time })
     if lo > 0 && (lo == history.len() || time - history[lo - 1].time < history[lo].time - time) {
         lo -= 1
     }
@@ -140,8 +135,7 @@ pub fn plot(history: [Sample], metric: u32, since: f64, until: f64, mut points: 
 
 // In a dense view, several seconds can occupy one display point. Resolve
 // those ties by height, preserving the nearest timestamp on flat sections.
-@export("pulse_pick")
-pub fn pick(history: [Sample], metric: u32, time: f64, target: f64, radius: f64) -> u64 {
+priv fn pick(history: [Sample], metric: u32, time: f64, target: f64, radius: f64) -> u64 {
     let best = nearest(history, time)
     if best == history.len() || radius <= 0.5 { return best }
     let v = metric_value(history[best], metric)

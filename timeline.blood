@@ -1,0 +1,112 @@
+namespace pulse
+
+// A window refers to exactly one chronological history. A cursor in a gap
+// keeps its time, but has no frame (index == history.len()).
+@repr(C) @derive(Copy)
+pub struct Window {
+    pub range: f64
+    pub start: f64
+    pub end: f64
+    pub cursor: f64
+    pub index: u64
+    pub locked: bool
+}
+
+priv fn window_start(history: [Sample], end: f64, range: f64) -> f64 {
+    let duration = if history.is_empty() { 0.0 } else { end - history[0].time }
+    end - std.num.min(range, std.num.max(duration, 12.0))
+}
+
+@export("pulse_live")
+pub fn live(history: [Sample], range: f64) -> Window {
+    let index = if history.is_empty() { 0 } else { history.len() - 1 }
+    let end = if history.is_empty() { 0.0 } else { history[index].time }
+    Window { range, start: window_start(history, end, range), end, cursor: end, index, locked: false }
+}
+
+priv fn reveal(history: [Sample], mut window: Window) {
+    if window.cursor >= window.start && window.cursor <= window.end { return }
+    window.end = std.num.min(history[history.len() - 1].time, window.cursor + window.range / 2.0)
+    window.start = window_start(history, window.end, window.range)
+}
+
+@export("pulse_resize")
+pub fn resize(history: [Sample], mut window: Window, range: f64) {
+    let next = live(history, range)
+    window.range = range
+    window.start = next.start
+    window.end = next.end
+    if !history.is_empty() { reveal(history, mut window) }
+}
+
+priv fn select_sample(history: [Sample], mut window: Window, index: u64, time: f64, lock: bool) {
+    window.index = index
+    window.cursor = if index < history.len() { history[index].time } else { time }
+    window.locked = lock
+    reveal(history, mut window)
+}
+
+@export("pulse_inspect")
+pub fn inspect(history: [Sample], mut window: Window, metric: u32,
+               time: f64, target: f64, radius: f64, lock: bool) -> bool {
+    if history.is_empty() || (window.locked && !lock) { return false }
+    // Clip before snapping so an offscreen point cannot pull a gap into view.
+    let first = std.slice.partition_point(history, { s => s.time < window.start })
+    let limit = std.slice.partition_point(history, { s => s.time <= window.end })
+    let index = first + pick(history[first..limit], metric, time, target, radius)
+    select_sample(history, mut window, if index < limit { index } else { history.len() }, time, lock)
+    true
+}
+
+@export("pulse_select_peak")
+pub fn select_peak(history: [Sample], mut window: Window, metric: u32) -> bool {
+    let index = peak(history, metric, window.start, window.end)
+    if index == history.len() { return false }
+    select_sample(history, mut window, index, history[index].time, true)
+    true
+}
+
+@export("pulse_step")
+pub fn step(history: [Sample], mut window: Window, amount: i64) -> bool {
+    if history.is_empty() { return false }
+    let n = history.len().to_i64()
+    let i = window.index.to_i64()
+    if i == n {
+        // Count the first sample on the requested side of the gap as step one.
+        i = std.slice.partition_point(history, { s => s.time < window.cursor }).to_i64()
+        if amount > 0 { i -= 1 }
+    }
+    let index = std.num.clamp(i + std.num.clamp(amount, -n, n), 0, n - 1).to_u64()
+    select_sample(history, mut window, index, history[index].time, true)
+    true
+}
+
+test "live, hover, lock and step preserve the selected sample" {
+    let w = live([], 60.0)
+    assert w.start == -12.0 && !step([], mut w, 1) && !select_peak([], mut w, 0)
+    assert !inspect([], mut w, 0, 0.0, 0.0, 0.1, true)
+    let h = [point(1.0, 20.0), point(2.0, 95.0), point(3.0, 20.0)]
+    w = live(h, 60.0)
+    assert w.start == -9.0 && w.end == 3.0 && w.index == 2 && !w.locked
+    assert inspect(h, mut w, 0, 2.1, 90.0, 0.1, false) && !w.locked && w.index == 1
+    assert step(h, mut w, 0) && w.locked && w.cursor == 2.0
+    assert !inspect(h, mut w, 0, 3.0, 20.0, 0.1, false) && w.index == 1
+    assert step(h, mut w, std.i64.MIN) && w.index == 0
+    assert step(h, mut w, std.i64.MAX) && w.index == 2
+    assert select_peak(h, mut w, 0) && w.index == 1 && w.locked
+    assert !select_peak(h, mut w, 2) && w.index == 1
+}
+
+test "clip before snapping, step across gaps and reveal the cursor on zoom" {
+    let h = [point(1.0, 80.0), point(41.5, 35.0), point(101.2, 20.0), point(102.0, 60.0)]
+    let w = live(h, 60.0)
+    assert inspect(h, mut w, 0, 42.0, 35.0, 0.1, true)
+    assert w.cursor == 42.0 && w.index == h.len() && w.end == 102.0
+    assert step(h, mut w, -1) && w.index == 1 && w.end == 71.5
+    assert inspect(h, mut w, 0, 60.0, 20.0, 0.1, true) && w.index == h.len()
+    assert step(h, mut w, 1) && w.index == 2 && w.end == 102.0
+    resize(h, mut w, 900.0)
+    assert w.start == 1.0 && select_peak(h, mut w, 0) && w.index == 0
+    resize(h, mut w, 60.0)
+    assert w.start == 1.0 && w.end == 31.0 && w.cursor == 1.0 && w.locked
+}
