@@ -171,7 +171,12 @@ Package {
             "inspectProcess:", "reviewStop:", "showMembers:", "parent", "setHasDestructiveAction:",
             "initWithProcess:", "stopForced:", "NSError", "NSPOSIXErrorDomain",
             "errorWithDomain:code:userInfo:", "localizedDescription", "pu_init_review", "pu_layout_review",
-            "pu_present_review", "pu_dismiss_review", "pu_stop_process", "pu_paint_review"
+            "pu_present_review", "pu_dismiss_review", "pu_stop_process", "pu_paint_review",
+            "NSCache", "setCountLimit:", "NSWorkspace", "sharedWorkspace",
+            "URLForApplicationWithBundleIdentifier:", "path", "iconForFile:", "pulse_app_icon", "traffic",
+            "ratesFor:", "timeFor:", "portsFor:", "checkedPortsFor:", "childrenOf:", "usageMatching:",
+            "pu_init_inspector", "pu_set_target", "pu_back_from_process", "pu_inspect_stop",
+            "pu_refresh_inspector", "pu_paint_inspector"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

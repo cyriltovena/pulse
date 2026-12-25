@@ -982,7 +982,7 @@ static PUProcessView *inspectProcess(PUDashboard *view, PUProcess *p) {
     for (NSView *child in view.subviews) {
         if (![child isKindOfClass:NSScrollView.class] || child.hidden) continue;
         id doc = [(NSScrollView *)child documentView];
-        if ([doc isKindOfClass:PUProcessView.class]) return doc;
+        if ([doc isKindOfClass:NSClassFromString(@"PUProcessView")]) return doc;
     }
     abort();
 }

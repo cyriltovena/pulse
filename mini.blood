@@ -65,10 +65,3 @@ priv fn mini_trace(timeline: Object, box: Rect, ink: Object, high: f64, series: 
     }
     if amount >= 0.0 { rounded(rect(x - 2.5, base - amount * box.height / high - 2.5, 5.0, 5.0), 2.5, ink) }
 }
-
-@export("pulse_process_trace")
-pub fn process_trace(move timeline: Object, move box: Rect, move ink: Object, high: f64, samples: [f64]) {
-    provide { Time, NS, Path, Control, Paint, Layer, CGContext, std.Unsafe } {
-        mini_trace(timeline, box, ink, high, { i => samples[i] })
-    }
-}

@@ -3,23 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 NSImage *PUAppIcon(NSString *bundle) {
-    if (!bundle.length) return nil;
-    static NSCache<NSString *, NSImage *> *cache;
-    if (!cache) { cache = [NSCache new]; cache.countLimit = 64; }
-    NSImage *icon = [cache objectForKey:bundle];
-    if (!icon && [bundle isEqualToString:@"dev.cyriltovena.pulse"]) {
-        // Launch Services can still hold an older icon after an in-place rebuild.
-        NSURL *url = [NSBundle.mainBundle URLForResource:@"Pulse" withExtension:@"icns"];
-        if (url) icon = [[NSImage alloc] initWithContentsOfURL:url];
-        if (icon) [cache setObject:icon forKey:bundle];
-    }
-    if (!icon) {
-        NSURL *url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundle];
-        if (!url) return nil;
-        icon = [NSWorkspace.sharedWorkspace iconForFile:url.path];
-        [cache setObject:icon forKey:bundle];
-    }
-    return icon;
+    return (__bridge NSImage *)pulse_app_icon(PURef(bundle));
 }
 
 @interface PUStopButton : PUButton

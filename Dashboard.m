@@ -90,8 +90,7 @@ static PUButton *control(pulse_Object *button) {
     _detailScroll.hasVerticalScroller = YES;
     _detailScroll.autohidesScrollers = YES;
     _detailScroll.verticalScroller.controlSize = NSControlSizeSmall;
-    _process = [[PUProcessView alloc] initWithTimeline:timeline];
-    _process.close = ^{ [weakSelf inspectProcess:nil]; };
+    _process = [[NSClassFromString(@"PUProcessView") alloc] initWithTimeline:timeline];
     _detailScroll.documentView = _cores;
     _detailScroll.hidden = YES;
     [self addSubview:_detailScroll];
@@ -109,7 +108,6 @@ static PUButton *control(pulse_Object *button) {
     PUCheckAppKit();
     _table = [[PUProcessTable alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
     _table.requestStop = ^(PUProcess *process) { [weakSelf reviewStop:process]; };
-    _process.requestStop = _table.requestStop;
     _table.inspect = ^(PUProcess *process) { [weakSelf inspectProcess:process]; };
     _table.showMembers = ^(PUProcess *process) { [weakSelf showMembers:process]; };
     // Reserve room for a permanent scroller when the user selects Always in macOS.

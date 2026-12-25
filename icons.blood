@@ -1,0 +1,43 @@
+namespace pulse
+
+priv extern service Icons {
+    @objc_class("NSCache") fn caches() -> Object
+    @objc("setCountLimit:") fn limit(cache: Object, count: u64)
+    @objc_class("NSWorkspace") fn workspaces() -> Object
+    @objc("sharedWorkspace") fn shared(cls: Object) -> Object
+    @objc("URLForApplicationWithBundleIdentifier:") fn find(workspace: Object, id: Object) -> Option<Object>
+    @objc("path") fn path(url: Object) -> Option<Object>
+    @objc("iconForFile:") fn icon(workspace: Object, path: Object) -> Object
+}
+
+priv fn app_icon(bundle: Option<Object>) -> Option<Object> needs { Runtime, NS, AppKit, Heart, Icons, Path } {
+    let key = bundle ?? return .None
+    if NS.length(key) == 0 { return .None }
+    let app = Heart.bundle(Heart.bundles())
+    let cache = get(app, c"puIcons") ?? {
+        let icons = Runtime.new(Icons.caches())
+        Icons.limit(icons, 64)
+        keep(app, c"puIcons", .Some(icons))
+        Runtime.release(icons)
+        icons
+    }
+    if NS.get(cache, key) is .Some(icon) { return .Some(icon) }
+    // Launch Services can still hold an older icon after an in-place rebuild.
+    if AppKit.equal(key, text(c"dev.cyriltovena.pulse")) &&
+       Heart.resource(app, text(c"Pulse"), text(c"icns")) is .Some(file) &&
+       Path.image(Runtime.alloc(Heart.images()), file) is .Some(icon) {
+        NS.put(cache, icon, key)
+        return .Some(Runtime.autorelease(icon))
+    }
+    let workspace = Icons.shared(Icons.workspaces())
+    let url = Icons.find(workspace, key) ?? return .None
+    let path = Icons.path(url) ?? return .None
+    let icon = Icons.icon(workspace, path)
+    NS.put(cache, icon, key)
+    .Some(icon)
+}
+
+@export("pulse_app_icon")
+pub fn app_icon_bridge(bundle: Option<Object>) -> Option<Object> needs { Runtime, NS, AppKit, Heart, Icons, Path } {
+    app_icon(bundle)
+}
