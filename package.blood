@@ -103,7 +103,11 @@ Package {
             "IORegistryEntryGetChildIterator", "IOIteratorNext", "IOObjectRelease",
             "IORegistryEntryCreateCFProperty", "CFRelease", "isKindOfClass:", "bytes",
             "devices", "deviceWithID:", "model", "cores", "busy", "renderer", "tiler", "allocated",
-            "pu_init_devices", "pu_refresh_devices", "pu_paint_devices"
+            "pu_init_devices", "pu_refresh_devices", "pu_paint_devices",
+            "mach_task_self_", "mach_port_deallocate", "getpid", "getuid", "proc_pidinfo",
+            "proc_pid_rusage", "NSObject", "init", "task_name_for_pid", "task_info",
+            "proc_signal_with_audittoken", "pu_init_process_target", "pu_stop_forced",
+            "pulse_target_matches"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

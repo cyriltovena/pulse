@@ -58,7 +58,7 @@
 }
 - (void)present:(PUProcess *)process {
     _process = process;
-    _target = [[PUProcessTarget alloc] initWithProcess:process];
+    _target = [[NSClassFromString(@"PUProcessTarget") alloc] initWithProcess:process];
     _result = _target ? nil : @"Process unavailable";
     _detail = _target ? @"You can lose unsaved work." :
         @"The process exited or macOS restricts access.";

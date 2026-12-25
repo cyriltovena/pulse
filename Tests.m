@@ -13,6 +13,7 @@
 #import <sys/socket.h>
 #import <sys/wait.h>
 #import <unistd.h>
+#import "tests/SDK.h"
 
 __attribute__((constructor))
 static void registerClasses(void) {
@@ -265,10 +266,33 @@ static void testTraffic(void) {
            rates.down, rates.up);
 }
 
+static void testTargetIdentity(void) {
+    pulse_Process row = {.pid = 222, .start = 300};
+    pulse_BSDInfo info = {.pid = 222, .uid = 501, .real_uid = 501};
+    pulse_ResourceUsage usage = {.start = 300};
+    assert(pulse_target_matches(&row, 100, 501, &info, &usage));
+    assert(!pulse_target_matches(&row, 222, 501, &info, &usage));
+    assert(!pulse_target_matches(&row, 100, 0, &info, &usage));
+    info.real_uid = 502;
+    assert(!pulse_target_matches(&row, 100, 501, &info, &usage));
+    info.real_uid = 501;
+    info.flags = PROC_FLAG_SYSTEM;
+    assert(!pulse_target_matches(&row, 100, 501, &info, &usage));
+    info.flags = PROC_FLAG_INEXIT;
+    assert(!pulse_target_matches(&row, 100, 501, &info, &usage));
+    info.flags = 0;
+    info.pid++;
+    assert(!pulse_target_matches(&row, 100, 501, &info, &usage));
+    info.pid--;
+    usage.start++;
+    assert(!pulse_target_matches(&row, 100, 501, &info, &usage));
+    assert(!blood_last_trap_code());
+}
+
 static PUProcessTarget *target(pid_t pid, uint64_t start) {
     pulse_Process row = {.pid = pid, .start = start};
     PUProcess *process = [[PUProcess alloc] initWithUsage:row identity:nil agent:nil];
-    return [[PUProcessTarget alloc] initWithProcess:process];
+    return [[NSClassFromString(@"PUProcessTarget") alloc] initWithProcess:process];
 }
 
 static void testProcessActions(PUStopPanel *panel) {
@@ -1260,6 +1284,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         BOOL images = argc > 1 && !strcmp(argv[1], "--capture");
+        testTargetIdentity();
         testProcessList();
         testTimeline();
         testContainers();

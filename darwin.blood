@@ -1,0 +1,55 @@
+namespace pulse
+
+// arm64 libproc records. Native tests compare their size and each field we
+// use with the SDK before the release build can pass.
+@repr(C)
+pub struct BSDInfo {
+    pub flags: u32
+    status: [u32; 2]
+    pub pid: u32
+    pub parent: u32
+    pub uid: u32
+    group: u32
+    pub real_uid: u32
+    credentials: [u32; 4]
+    pub command: [u8; 16]
+    pub name: [u8; 32]
+    job: [u32; 6]
+    started: [u64; 2]
+}
+
+@repr(C)
+pub struct ResourceUsage {
+    uuid: [u8; 16]
+    pub user: u64
+    pub system: u64
+    counters: [u64; 5]
+    pub footprint: u64
+    pub start: u64
+    exited: u64
+}
+
+priv extern service Darwin {
+    @c_symbol("mach_task_self_") fn task() -> std.ffi.Ptr<u32>
+    fn drop_port(task: u32, port: u32) -> i32 = "mach_port_deallocate"
+    fn pid() -> i32 = "getpid"
+    fn uid() -> u32 = "getuid"
+    fn info(pid: i32, flavor: i32, arg: u64, mut info: BSDInfo, size: i32) -> i32 = "proc_pidinfo"
+    fn usage(pid: i32, version: i32, mut info: ResourceUsage) -> i32 = "proc_pid_rusage"
+}
+
+priv fn process_info(pid: i32) -> Option<BSDInfo> needs { Darwin } {
+    let info = BSDInfo {
+        flags: 0, status: [0; 2], pid: 0, parent: 0, uid: 0, group: 0, real_uid: 0,
+        credentials: [0; 4], command: [0; 16], name: [0; 32], job: [0; 6], started: [0; 2]
+    }
+    let size = std.mem.size_of<BSDInfo>().to_i32()
+    if Darwin.info(pid, 3, 0, mut info, size) != size { return .None }
+    .Some(info)
+}
+
+priv fn process_usage(pid: i32) -> Option<ResourceUsage> needs { Darwin } {
+    let info = ResourceUsage { uuid: [0; 16], user: 0, system: 0, counters: [0; 5], footprint: 0, start: 0, exited: 0 }
+    if Darwin.usage(pid, 0, mut info) != 0 { return .None }
+    .Some(info)
+}
