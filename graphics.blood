@@ -12,7 +12,7 @@ priv struct GPUDevice {
 }
 
 @repr(C) @derive(Copy)
-priv struct GPUUsage { start: u64, rate: f64, pid: u32 }
+priv struct GPUUsage { start: u64, rate: f64, pid: u32, name: Object }
 
 // A baseline belongs to exactly one read interval. Keep the unprocessed
 // driver counters out of the 15-minute history.
@@ -35,6 +35,8 @@ priv extern service Accelerator {
     @c_symbol("pu_gpu_allocated") fn gpu_allocated() -> std.ffi.CFn<fn(Object, Selector) -> f64>
     @c_symbol("pu_gpu_pid") fn gpu_pid() -> std.ffi.CFn<fn(Object, Selector) -> u32>
     @c_symbol("pu_gpu_start") fn gpu_start() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_gpu_name") fn gpu_name() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_release_usage") fn release_usage() -> std.ffi.CFn<fn(Object, Selector) -> ()>
     @c_symbol("pu_gpu_rate") fn gpu_rate() -> std.ffi.CFn<fn(Object, Selector) -> f64>
     @c_symbol("pu_gpu_busiest") fn gpu_busiest() -> std.ffi.CFn<fn(Object, Selector) -> f64>
     @c_symbol("pu_gpu_device") fn gpu_device() -> std.ffi.CFn<fn(Object, Selector, u64) -> Option<Object>>
@@ -59,7 +61,8 @@ priv fn register_graphics() needs { Runtime, AppKit, Accelerator } {
     add_storage<GPUUsage>(cls, c"_puUsage")
     method(cls, c"pid", Accelerator.gpu_pid().raw(), c"I@:")
     method(cls, c"start", Accelerator.gpu_start().raw(), c"Q@:")
-    method(cls, c"name", Runtime.property().raw(), c"@@:")
+    method(cls, c"name", Accelerator.gpu_name().raw(), c"@@:")
+    method(cls, c"dealloc", Accelerator.release_usage().raw(), c"v@:")
     method(cls, c"millisecondsPerSecond", Accelerator.gpu_rate().raw(), c"d@:")
     register_record(cls, c"_puUsage")
 
@@ -124,6 +127,21 @@ pub fn gpu_pid(this: Object, cmd: Selector) -> u32 {
 @c_fn("pu_gpu_start")
 pub fn gpu_start(this: Object, cmd: Selector) -> u64 {
     provide { Runtime, std.Unsafe } { record_data<GPUUsage>(this).read().start }
+}
+
+// A frame can contain dozens of GPU owners. Keep the name in the record
+// so each retained sample does not need a side table per owner.
+@c_fn("pu_gpu_name")
+priv fn gpu_name(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, std.Unsafe } { optional(record_data<GPUUsage>(this).read().name) }
+}
+
+@c_fn("pu_release_usage")
+priv fn release_usage(this: Object, cmd: Selector) {
+    provide { Runtime, std.Unsafe } {
+        release_object(record_data<GPUUsage>(this).read().name)
+        Runtime.dealloc(this, Runtime.named(c"PUGPUUsage"))
+    }
 }
 
 @c_fn("pu_gpu_rate")
@@ -299,8 +317,7 @@ priv fn gpu_owners(groups: Object, previous: Object, seconds: f64) -> Object
         // a rate, but a missing start time never authorizes a PID-only join.
         let rate = gpu_delta(NS.get(previous, key), state, seconds)
         let item = Runtime.new(Runtime.named(c"PUGPUUsage"))
-        record_data<GPUUsage>(item).write(GPUUsage { start: state.start, rate, pid })
-        keep(item, c"name", .Some(state.name))
+        record_data<GPUUsage>(item).write(GPUUsage { start: state.start, rate, pid, name: Runtime.retain(state.name) })
         NS.put(owners, item, key)
         Runtime.release(item)
     }

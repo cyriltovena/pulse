@@ -201,7 +201,8 @@ Package {
             "dispatch_source_set_cancel_handler_f", "dispatch_resume", "dispatch_source_cancel",
             "dispatch_release", "displayFrame:", "pu_tick", "pu_deliver", "pu_cancel_sampler",
             "objectForInfoDictionaryKey:", "NSThread", "sleepForTimeInterval:", "setActivationPolicy:",
-            "run", "puts"
+            "run", "puts",
+            "pu_gpu_name", "pu_release_usage"
         ]
         macos: Link {
             frameworks: ["AppKit", "IOKit", "QuartzCore", "ServiceManagement"]

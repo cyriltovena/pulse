@@ -1063,6 +1063,26 @@ static void testLiveRows(void) {
     puts("PASS  Live row reuse, scroll position, pressed identity, drag cancellation and accessibility");
 }
 
+static void testGPUOwnerLifetime(void) {
+    PUGPUUsage *held;
+    __weak PUGPUUsage *released;
+    NSString *expected;
+    @autoreleasepool {
+        PUGPUReader *reader = [NSClassFromString(@"PUGPUReader") new];
+        PUGPUSample *sample = [reader readWithInterval:1];
+        held = sample.owners.allValues.firstObject;
+        if (!held) return; // Some drivers expose no per-process counters.
+        released = held;
+        assert(held.name.length);
+        expected = [@"Owner " stringByAppendingString:held.name];
+        [reader readWithInterval:1];
+    }
+    assert([[@"Owner " stringByAppendingString:held.name] isEqual:expected]);
+    held = nil;
+    assert(!released && !blood_last_trap_code());
+    puts("PASS  GPU history owns its label independently of the reader");
+}
+
 static void testGPU(PUDashboard *view, PUFrame *frame, BOOL images) {
     [button(view, @"GPU") performClick:nil];
     PUProcessTable *table = processTable(view);
@@ -1473,6 +1493,7 @@ int main(int argc, char **argv) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         testMetricLabels();
         testHeart();
+        testGPUOwnerLifetime();
         testDetailLifetime();
         testContainerOrder();
         testControls();
