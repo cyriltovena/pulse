@@ -61,13 +61,18 @@ static PUButton *button(NSView *view, NSString *label);
 - (PULoginStub *)loginService;
 @end
 
-static Pulse *testDelegate(void) {
+static void capture(NSView *view, NSString *name);
+static void press(NSWindow *window, unsigned short key);
+#import "Updates.h"
+
+static Pulse *testDelegate(BOOL live) {
     PULoginStub *service = [PULoginStub new];
     Class cls = testSubclass(@"Pulse", "PUTestPulse");
     overrideMethod(cls, "loginService", ^PULoginStub *(id self) {
         (void)self;
         return service;
     });
+    installUpdateFixtures(cls, live);
     objc_registerClassPair(cls);
     return [cls new];
 }
@@ -82,7 +87,7 @@ static void testLogin(Pulse *app) {
     NSMenuItem *settings = [menu itemWithTitle:@"Login Items Settings…"];
     NSMenuItem *docker = [menu itemWithTitle:@"Monitor Local Docker"];
     NSMenuItem *quit = [menu itemWithTitle:@"Quit Pulse"];
-    assert(menu.numberOfItems == 5 && [menu itemAtIndex:3].isSeparatorItem);
+    assert(menu.numberOfItems == 6 && [menu itemAtIndex:4].isSeparatorItem);
     assert(login.target == app && settings.target == app && docker.target == app);
     assert([app respondsToSelector:settings.action] && [app respondsToSelector:docker.action]);
     assert(quit.action == @selector(terminate:) && [quit.keyEquivalent isEqual:@"q"] && !quit.target);
@@ -424,9 +429,15 @@ static PUFrame *frame(double time, double cpu) {
 static void testCancellation(Pulse *app) {
     PUHistory *history = app.dashboard.timeline.live;
     NSUInteger count = history.count;
+    NSView *page = openUpdates(app);
+    NSTimer *timer = updateValue(page, "puCheckTimer");
+    assert(timer.valid);
     NSNotification *note = [NSNotification notificationWithName:NSApplicationWillTerminateNotification object:NSApp];
     [app applicationWillTerminate:note];
     [app applicationWillTerminate:note];
+    [app checkForUpdates:nil];
+    assert(!timer.valid && !updateValue(page, "puCheckTimer") && !app.canRestartForUpdate);
+    [app.panel orderOut:nil];
     __weak PUFrame *released;
     @autoreleasepool {
         PUFrame *pending = frame([history frameAt:count - 1].sample.time + 1, 35);
@@ -1505,7 +1516,14 @@ static void testPanel(Pulse *app, BOOL images) {
     press(app.panel, 123);  // Left
     assert(timeline.frame == before);
     press(app.panel, 49);   // Space
-    assert(!timeline.inspecting);
+    assert(!timeline.inspecting && app.canRestartForUpdate);
+    [button(view, @"Show CPU cores") performClick:nil];
+    assert(!timeline.inspecting && !app.canRestartForUpdate);
+    [button(view, @"Show process list") performClick:nil];
+    PUProcessView *inspected = inspectProcess(view, rankedProcesses(timeline.frame, PUAll, NO, NO).firstObject);
+    assert(!timeline.inspecting && inspected.targetProcess && !app.canRestartForUpdate);
+    [button(inspected, @"Back to list") performClick:nil];
+    assert(app.canRestartForUpdate);
     [view layoutSubtreeIfNeeded];
     PUStopPanel *panel = nil;
     for (NSView *child in view.subviews)
@@ -1514,7 +1532,7 @@ static void testPanel(Pulse *app, BOOL images) {
     PUButton *stop = visibleStop(view);
     if (stop) {
         [stop performClick:nil];
-        assert(!panel.hidden && timeline.locked);
+        assert(!panel.hidden && timeline.locked && !app.canRestartForUpdate);
         assert([panel.accessibilityLabel containsString:@"CPU "]);
         if (images) capture(view, @"stop");
         press(app.panel, 53); // Escape
@@ -1543,12 +1561,40 @@ static void testPanel(Pulse *app, BOOL images) {
     puts("PASS  AppKit status item, peak, filters, metrics, hover, drag, keys, compact panel and pin");
 }
 
+static void runPanelTests(BOOL images, BOOL updates, BOOL live) {
+    Pulse *app = testDelegate(live);
+    NSApp.delegate = app;
+    // Keep the main dispatch queue free for samples and URL session callbacks.
+    [NSTimer scheduledTimerWithTimeInterval:images ? 32 : 2 repeats:NO block:^(NSTimer *timer) {
+        (void)timer;
+        if (live) testLiveUpdates(app);
+        else if (updates) testUpdates(app, YES);
+        else {
+            testPanel(app, images);
+            testLogin(app);
+            testUpdates(app, images);
+            testDenseChart();
+            testCancellation(app);
+        }
+        [NSApp terminate:nil];
+    }];
+    [NSApp run];
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc == 2 && !strcmp(argv[1], "--demo")) {
             [NSApplication sharedApplication];
             [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
             captureDemo();
+            return 0;
+        }
+        BOOL live = argc == 2 && !strcmp(argv[1], "--live-updates");
+        BOOL updates = argc == 2 && !strcmp(argv[1], "--updates");
+        if (updates || live) {
+            [NSApplication sharedApplication];
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            runPanelTests(NO, updates, live);
             return 0;
         }
         BOOL images = argc > 1 && !strcmp(argv[1], "--capture");
@@ -1577,17 +1623,7 @@ int main(int argc, char **argv) {
         testTrafficGroups();
         testLiveRows();
         testScaleTransition();
-        Pulse *app = testDelegate();
-        NSApp.delegate = app;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (images ? 32 : 2) * NSEC_PER_SEC),
-                       dispatch_get_main_queue(), ^{
-            testPanel(app, images);
-            testLogin(app);
-            testDenseChart();
-            testCancellation(app);
-            [NSApp terminate:nil];
-        });
-        [NSApp run];
+        runPanelTests(images, NO, NO);
     }
     return 0;
 }

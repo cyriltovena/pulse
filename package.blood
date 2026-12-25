@@ -206,12 +206,26 @@ Package {
             "objectForInfoDictionaryKey:", "NSThread", "sleepForTimeInterval:", "setActivationPolicy:",
             "run", "puts",
             "pu_gpu_name", "pu_release_usage",
-            "dispatch_retain", "pu_resume_sampler"
+            "dispatch_retain", "pu_resume_sampler",
+            "pulse_update_fixture", "installedVersion", "canRestartForUpdate", "URLWithString:",
+            "openURL:", "NSTextView", "scrollableTextView", "documentView", "setEditable:",
+            "setRichText:", "setAutomaticLinkDetectionEnabled:", "setString:",
+            "scrollToBeginningOfDocument:", "pu_check_updates", "pu_installed_version",
+            "pu_can_restart", "pu_monitor_back", "pu_open_release", "pu_draw_updates",
+            "beginUpdateCheck:", "pu_begin_update", "NSTimer",
+            "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", "invalidate",
+            "cancelUpdateCheck", "pu_cancel_updates", "pu_poll_updates"
         ]
         macos: Link {
             frameworks: ["AppKit", "IOKit", "QuartzCore", "ServiceManagement"]
             libs: ["curl"]
         }
     }
-    deps: [Dep { name: "motion", source: .Blood }]
+    deps: [
+        Dep { name: "motion", source: .Blood },
+        Dep { name: "transfusion", source: .Git {
+            url: "https://github.com/cyriltovena/transfusion.git",
+            tag: "v0.1.0-alpha.4"
+        }, allow_ffi: true }
+    ]
 }

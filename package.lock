@@ -9,5 +9,24 @@ Lock {
       hash: "blake3:c36c4593a844deb1c384fa13a0e9ff2b6753029ac2ef6cb695297220afcaa800"
       path: "pkg/motion"
     }
+    LockedDep {
+      name: "semver"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.23"
+      commit: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
+      hash: "blake3:e6ed821c361657d2a98fa0f7ad09438508887ef00a4cddc135691af8ba33ddd9"
+      path: "pkg/semver"
+    }
+    LockedDep {
+      name: "transfusion"
+      url: "https://github.com/cyriltovena/transfusion.git"
+      version: "0.1.0-alpha.4"
+      ref: "refs/tags/v0.1.0-alpha.4"
+      commit: "1f3eae3b8b3d33f6a3bfd78c92315c4c89797fa3"
+      hash: "blake3:2725bc8aab3c9de0fc334253868786f7e0edefa41140b1d907da5af2333229d6"
+      deps: ["semver"]
+      allow_ffi: true
+    }
   ]
 }

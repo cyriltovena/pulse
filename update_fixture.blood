@@ -1,0 +1,14 @@
+namespace pulse
+
+// Only the test library calls this export. The installed app always starts
+// Session.check, with no fixture mode, launch flags or environment variables.
+@export("pulse_update_fixture")
+pub fn update_fixture(view: Object, status: u64, body: std.ffi.CStr) -> bool {
+    provide { Runtime, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
+        let version = update_version(view) ?? return false
+        let json = (try body.to_str()).ok() ?? return false
+        let session = transfusion.Session.fixture(update_config(version), status, json) ?? return false
+        update_slot(view).write(session)
+        true
+    }
+}

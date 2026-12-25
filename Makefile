@@ -11,7 +11,7 @@ NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md thi
 CLANG = xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=15.0 -Ibuild
 LIBS = build/libpulse.dylib -Wl,-rpath,@loader_path -framework AppKit -framework IOKit -framework QuartzCore -framework ServiceManagement -lcurl
 
-.PHONY: all test run capture demo release
+.PHONY: all test test-updates run capture demo release
 all: $(BIN)
 
 # The test harness calls the same Blood classes through the native ABI.
@@ -58,6 +58,12 @@ test: all build/PulseTests
 	$(BIN) --version
 	$(BIN) --sample
 	build/PulseTests
+
+# Keep public HTTPS requests out of the default test suite.
+test-updates: build/PulseTests
+	mkdir -p build/updates
+	PULSE_CAPTURE_DIR=build/updates build/PulseTests --updates
+	PULSE_CAPTURE_DIR=build/updates build/PulseTests --live-updates
 
 release: test
 	/usr/bin/python3 scripts/package.py

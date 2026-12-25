@@ -33,7 +33,7 @@ Click the red trace in the menu bar. Select **… → Open at Login** to start P
 
 - Use `pulse --show` or `pulse --pin` to open the panel at launch. The pin keeps it visible when another app has focus.
 - Use `pulse --version` to check the version. Run `pulse --sample` to print a summary and exit.
-- To update, quit Pulse, run `brew update`, then run `brew upgrade cyriltovena/tap/pulse`.
+- To update a Homebrew installation, finish your inspection first. Quit Pulse, run `brew update`, then run `brew upgrade cyriltovena/tap/pulse`.
 - To uninstall, turn off **Open at Login**, choose **… → Quit Pulse**, then run `brew uninstall cyriltovena/tap/pulse`.
 
 ### Release archive
@@ -93,17 +93,25 @@ Pulse uses the local Docker Engine API (v1.44) through `/var/run/docker.sock`, `
 
 **100% container CPU is one guest core.** Memory excludes inactive file cache where available. Do not add these readings to Mac process use. The main chart always shows the Mac.
 
+## Check for updates
+
+In a source build, open **…** or right-click the menu bar trace. Choose **Check for Updates…**. The panel shows the installed version and the latest stable release notes, including when you already have that version. **View release** opens that exact tag in the [Pulse repository](https://github.com/cyriltovena/pulse/releases).
+
+**Back** or **Esc** cancels a pending check and returns to the same sample. The menu bar and live history continue to update. If you leave Pulse to read the release in your browser, reopen the panel to resume your inspection. Pulse never installs an update, runs Homebrew or restarts on its own.
+
 ## Permissions and privacy
 
 Run Pulse as your normal user. It asks for no administrator rights, Accessibility, Screen Recording or Full Disk Access. macOS can hide counters and restrict process actions. Optional Docker access requires permission to use the local socket. macOS controls login item approval.
 
 A dash means a reading is unavailable. Pulse breaks the trace across missing data and intervals longer than 1.5 seconds. New processes need consecutive observations for rates. Very short tasks can escape detection. A simultaneous spike alone does not establish cause.
 
-History stays in memory. An inspected view holds its snapshot until you return to live data or hide the panel. Quitting discards all history. Pulse uses executable and app metadata for labels. It does not collect process arguments or environments. It discards Docker list payloads after extracting IDs. It retains no network addresses, destinations or packet contents. It sends no telemetry.
+History stays in memory. An inspected view holds its snapshot until you return to live data or hide the monitor. Closing the update view preserves the snapshot. Quitting discards all history. Pulse uses executable and app metadata for labels. It does not collect process arguments or environments. It discards Docker list payloads after extracting IDs. It retains no network addresses, destinations or packet contents. It sends no telemetry.
+
+Only a manual update check contacts the public GitHub releases API. It sends no history, process names, credentials or installed version. Pulse compares versions locally. The check needs no new macOS permissions.
 
 ## Build and test
 
-Use a logged-in Apple silicon Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
+Use a logged-in Apple silicon Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion`, `transfusion` and `semver` packages.
 
 ```sh
 export BLOOD_TOOLCHAIN=0.0.23
@@ -113,14 +121,17 @@ make run
 
 The local app is `build/Pulse.app`. Quit it before you reopen a new build. The tests run on the build Mac. To check a release on Intel, run `Pulse.app/Contents/MacOS/Pulse --sample` from the extracted directory and check the menu bar and chart labels.
 
-- `make test` runs Blood tests, a real sample and native AppKit tests. Tests use loopback sockets and signal only disposable child processes. A test service exercises login settings without registration.
+- `make test` runs Blood tests, a real sample and native AppKit tests. Tests use loopback sockets and signal only disposable child processes. A test service exercises login settings without registration. Update tests use offline Transfusion fixtures.
+- `make test-updates` also fetches real Pulse release metadata from GitHub. It exercises the update panel with older and current version inputs and saves the native views in `build/updates/`. It does not install anything.
 - `make demo` renders the CPU and traffic examples in `build/demo/`. Only the test executable contains the demonstration data.
 - `make capture` records native test views in `build/` after about 32 seconds. **These captures contain real process names, IDs and open ports.** Review them before sharing.
 - `make release` runs the tests and creates a versioned archive and SHA-256 checksum in `dist/`. It verifies the extracted bundle, architecture, signature, version and sample command.
 
 ## How it works
 
-The Pulse app runs entirely from Blood source. [The entry point](entry.blood) starts AppKit or runs the `--version` and `--sample` commands. [The class registry](runtime.blood) uses the Objective-C runtime to register native views, the panel and the application delegate. Blood calls AppKit with `@objc` and `@objc_super`. AppKit calls back into Blood with `@c_fn`. The panel uses native glass on macOS 26 and later, with a visual effect view on earlier systems.
+Pulse's application code is written in Blood. [The entry point](entry.blood) starts AppKit or runs the `--version` and `--sample` commands. [The class registry](runtime.blood) uses the Objective-C runtime to register native views, the panel and the application delegate. Blood calls AppKit with `@objc` and `@objc_super`. AppKit calls back into Blood with `@c_fn`. The panel uses native glass on macOS 26 and later, with a visual effect view on earlier systems.
+
+[The update view](updates.blood) uses a read-only [Transfusion](https://github.com/cyriltovena/transfusion) session. The package's native macOS client uses Objective-C for asynchronous HTTPS and local installation checks. The manifest grants native code access to that pinned dependency. [Pulse](release_check.blood) displays plain text, accepts only the configured repository's canonical release link and stops the timer when the check ends.
 
 [A serial worker](queue.blood) reads Mach, process, network and IOKit counters about once per second. Each [history frame](frame.blood) keeps its measurements and process identities together. The main thread holds a snapshot when you inspect a spike. Blood uses `std.slice.partition_point` to find nearby samples, `std.slice.sort_by_key` to rank processes and `std.json.Cursor` to read local Docker statistics.
 
@@ -130,4 +141,4 @@ The [native tests](tests/Tests.m) use Objective-C to exercise the same Blood cla
 
 ## License
 
-[MIT](LICENSE) © 2026 Cyril Tovena. See the [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt). The system supplies the symbols and app icons in the interface.
+[MIT](LICENSE) © 2026 Cyril Tovena. Transfusion shares this license and copyright notice. See the [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt). The system supplies the symbols and app icons in the interface.
