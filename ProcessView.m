@@ -115,8 +115,8 @@
     PUText(scale, NSMakeRect(x+70, 107, 126, 20), PUDigits(11.5, NSFontWeightMedium), PUColor(0xc2bfcd), NSTextAlignmentRight);
     PUText(cpu ? PUShare(value) : gpu ? PUGPUTime(value) : PUValue(metric, value), NSMakeRect(x+11, 128, 188, 28),
            PUDigits(22, NSFontWeightSemibold), NSColor.whiteColor, NSTextAlignmentLeft);
-    PUMiniTrace(_timeline, NSMakeRect(x+12, 168, 183, 31), color, MAX(metric == PUMemory ? 1048576 : 1, peak),
-                ^double(NSUInteger i) { return first ? self->_primary[i] : self->_secondary[i]; });
+    pulse_process_trace(PURef(_timeline), PURect(NSMakeRect(x+12, 168, 183, 31)), PURef(color),
+                        MAX(metric == PUMemory ? 1048576 : 1, peak), first ? _primary : _secondary, PUHistoryCapacity);
 }
 
 - (void)drawChildren:(NSRect)dirty {

@@ -1,0 +1,136 @@
+namespace pulse
+
+priv extern service Device {
+    @objc("devices") fn devices(sample: Object) -> Object
+    @objc("deviceWithID:") fn find(sample: Object, identifier: u64) -> Option<Object>
+    @objc("identifier") fn id(device: Object) -> u64
+    @objc("model") fn model(device: Object) -> Object
+    @objc("cores") fn cores(device: Object) -> u64
+    @objc("busy") fn busy(device: Object) -> f64
+    @objc("renderer") fn renderer(device: Object) -> f64
+    @objc("tiler") fn tiler(device: Object) -> f64
+    @objc("allocated") fn allocated(device: Object) -> f64
+    @c_symbol("pu_init_devices") fn init_devices() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
+    @c_symbol("pu_refresh_devices") fn refresh_devices() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_paint_devices") fn paint_devices() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+}
+
+priv fn register_devices() needs { Runtime, AppKit, Device } {
+    let cls = Runtime.subclass(Runtime.view(), c"PUGPUView", 0)
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"initWithTimeline:", Device.init_devices().raw(), c"@@:@")
+    method(cls, c"refresh", Device.refresh_devices().raw(), c"v@:")
+    method(cls, c"drawRect:", Device.paint_devices().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(cls)
+}
+
+@c_fn("pu_init_devices")
+pub fn init_devices(this: Object, cmd: Selector, timeline: Object) -> Option<Object> {
+    provide { Runtime, AppKit, Buttons, Cores, Control, std.Unsafe } {
+        let view = Buttons.init(this, Runtime.named(c"PUGPUView"), rect(0.0, 0.0, 430.0, 365.0)) ?? return .None
+        keep(view, c"timeline", .Some(timeline))
+        accessibility_group(view, text(c"GPU detail"))
+        .Some(view)
+    }
+}
+
+priv fn current_devices(timeline: Object) -> Option<Object> needs { Device, Time, Rows } {
+    let frame = Time.frame(timeline) ?? return .None
+    let sample = Rows.graphics(frame) ?? return .None
+    .Some(Device.devices(sample))
+}
+
+priv fn device_summary(device: Object) -> Object needs { NS, AppKit, Device, Collections, Rows, Format } {
+    let cores = Device.cores(device)
+    let count = if cores == 0 { text(c"") } else { join([text(c" · "), decimal(cores), text(c" cores")]) }
+    join([Device.model(device), count, text(c" · Device "), reading(GPU_KEY, Device.busy(device)),
+          text(c", renderer "), reading(GPU_KEY, Device.renderer(device)), text(c", tiler "), reading(GPU_KEY, Device.tiler(device)),
+          text(c", in use "), reading(MEMORY_KEY, Rows.memory(device)), text(c", allocated "), reading(MEMORY_KEY, Device.allocated(device))])
+}
+
+@c_fn("pu_refresh_devices")
+pub fn refresh_devices(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, Control, Cores, Time, NS, Device, Collections, Rows, Format } {
+        let timeline = get(this, c"timeline") ?? return
+        let devices = current_devices(timeline) ?? array()
+        let count = NS.count(devices)
+        Cores.resize(this, Size { width: 430.0, height: std.num.max(1, count).to_f64() * 365.0 })
+        let lines = array()
+        for i in 0..count { NS.add(lines, device_summary(NS.at(devices, i))) }
+        let summary = if count > 0 { Collections.join(lines, text(c"\n")) } else { text(c"No GPU data in this sample") }
+        Control.value(this, .Some(summary))
+        Control.invalidate(this, true)
+    }
+}
+
+priv fn device_level(device: Object, lane: u64) -> f64 needs { Device } {
+    match lane {
+        0 => Device.busy(device)
+        1 => Device.renderer(device)
+        _ => Device.tiler(device)
+    }
+}
+
+// A device can disappear or change position in the array between samples.
+priv fn historical_level(history: Object, i: u64, id: u64, lane: u64) -> f64 needs { Cores, Rows, Device } {
+    let frame = Cores.frame(history, i) ?? return -1.0
+    let sample = Rows.graphics(frame) ?? return -1.0
+    let device = Device.find(sample, id) ?? return -1.0
+    device_level(device, lane)
+}
+
+priv fn draw_device(timeline: Object, device: Object, y: f64)
+        needs { Runtime, AppKit, Control, Cores, Time, NS, Device, Collections, Rows, Format, Paint, Path, Layer, CGContext, std.Unsafe } {
+    let dim = color(0xbab7c5)
+    let mint = accent(GPU_KEY)
+    let medium = Paint.medium().read()
+    let semibold = Paint.semibold().read()
+    draw_text(Device.model(device), rect(3.0, y, 223.0, 32.0), font(15.0, semibold), white(), LEFT)
+    let cores = Device.cores(device)
+    if cores > 0 {
+        draw_text(join([decimal(cores), text(c" GPU cores")]), rect(224.0, y, 113.0, 32.0), font(12.0, medium), mint, RIGHT)
+    }
+    if Time.frame(timeline) is .Some(frame) {
+        draw_text(clock(Time.sample(frame).wall), rect(338.0, y, 89.0, 32.0), digits(12.0, medium),
+                  if Time.inspecting(timeline) { color(0xff97a3) } else { dim }, RIGHT)
+    }
+    let names = [text(c"Device"), text(c"Renderer"), text(c"Tiler")]
+    let colors = [mint, accent(NETWORK_KEY), accent(MEMORY_KEY)]
+    let history = Time.history(timeline)
+    let id = Device.id(device)
+    for j in 0..3 {
+        let top = y + 41.0 + j.to_f64() * 57.0
+        rounded(rect(3.0, top, 424.0, 50.0), 11.0, Paint.alpha(colors[j], 0.08))
+        draw_text(names[j], rect(14.0, top, 78.0, 50.0), font(13.0, medium), colors[j], LEFT)
+        draw_text(reading(GPU_KEY, device_level(device, j)), rect(351.0, top, 64.0, 50.0), digits(17.0, semibold), white(), RIGHT)
+        mini_trace(timeline, rect(97.0, top + 11.0, 243.0, 28.0), colors[j], 100.0,
+                   { i => historical_level(history, i, id, j) })
+    }
+    for j in 0..2 {
+        let x = 3.0 + j.to_f64() * 216.0
+        let bytes = if j == 1 { Device.allocated(device) } else { Rows.memory(device) }
+        rounded(rect(x, y + 219.0, 208.0, 77.0), 11.0, Paint.alpha(white(), 0.055))
+        let label = if j == 1 { c"Memory allocated" } else { c"Memory in use" }
+        draw_text(text(label), rect(x + 12.0, y + 226.0, 182.0, 24.0), font(12.0, medium), dim, LEFT)
+        draw_text(reading(MEMORY_KEY, bytes), rect(x + 12.0, y + 250.0, 182.0, 36.0), digits(21.0, semibold), white(), LEFT)
+    }
+    draw_text(text(c"Individual GPU core activity is unavailable."), rect(4.0, y + 310.0, 422.0, 24.0),
+              font(12.0, medium), dim, LEFT)
+}
+
+@c_fn("pu_paint_devices")
+pub fn paint_devices(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, Control, Cores, Time, NS, Device, Collections, Rows, Format, Paint, Path, Layer, CGContext, std.Unsafe } {
+        let timeline = get(this, c"timeline") ?? return
+        let devices = current_devices(timeline) ?? array()
+        let count = NS.count(devices)
+        if count == 0 {
+            draw_text(text(c"No GPU data in this sample"), rect(3.0, 30.0, 424.0, 30.0),
+                      font(13.0, Paint.medium().read()), color(0xbab7c5), CENTER)
+        }
+        for i in 0..count {
+            let y = i.to_f64() * 365.0
+            if intersects(dirty, rect(0.0, y, 430.0, 365.0)) { draw_device(timeline, NS.at(devices, i), y) }
+        }
+    }
+}

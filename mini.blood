@@ -1,0 +1,72 @@
+namespace pulse
+
+priv extern service CGContext {
+    @objc("currentContext") fn current(cls: Object) -> Object
+    @objc("CGContext") fn context(graphics: Object) -> Object
+    fn width(ctx: Object, width: f64) = "CGContextSetLineWidth"
+    fn color(ctx: Object, ink: Object) = "CGContextSetStrokeColorWithColor"
+    fn join(ctx: Object, style: i32) = "CGContextSetLineJoin"
+    fn lines(ctx: Object, @ptr points: [Point], count: u64) = "CGContextAddLines"
+    fn stroke(ctx: Object) = "CGContextStrokePath"
+}
+
+priv fn mini_trace(timeline: Object, box: Rect, ink: Object, high: f64, series: |u64| -> f64 from { series })
+        needs { Time, NS, Path, Control, Paint, Layer, CGContext, std.Unsafe } {
+    let history = Time.history(timeline)
+    let count = NS.count(history)
+    let start = Time.start(timeline)
+    let end = Time.end(timeline)
+    let index = Time.index(timeline)
+    let amount = if index < count { series(index) } else { -1.0 }
+    let factor = box.width / (end - start)
+    let base = box.y + box.height
+    let ctx = CGContext.context(CGContext.current(Path.contexts()))
+    CGContext.width(ctx, if factor < 1.0 { 1.0 } else { 1.4 })
+    CGContext.color(ctx, Layer.cg(Paint.alpha(ink, 0.82)))
+    CGContext.join(ctx, 1)
+    // Keep dense strokes cheap at the 15 minute range. Only a full chunk
+    // shares an endpoint with its successor. A real gap must stay open.
+    let points: [Point; 20] = [pt(0.0, 0.0); 20]
+    let used: u64 = 0
+    let previous = 0.0
+    if count > 0 {
+        let samples = Time.samples(history)
+        for i in 0..count {
+            let time = samples.read_at(i).time
+            if time < start { continue }
+            if time > end { break }
+            let level = series(i)
+            let gap = level < 0.0 || time - previous > GAP_SECONDS
+            if gap || used == points.len {
+                if used > 1 {
+                    CGContext.lines(ctx, points, used)
+                    CGContext.stroke(ctx)
+                }
+                if !gap {
+                    points[0] = points[used - 1]
+                    used = 1
+                } else { used = 0 }
+            }
+            if level < 0.0 { continue }
+            points[used] = pt(box.x + (time - start) * factor, base - level * box.height / high)
+            used += 1
+            previous = time
+        }
+    }
+    if used > 1 {
+        CGContext.lines(ctx, points, used)
+        CGContext.stroke(ctx)
+    }
+    let x = box.x + (Time.cursor(timeline) - start) * factor
+    if Time.inspecting(timeline) {
+        rounded(rect(x - 0.5, box.y, 1.0, box.height), 0.5, Paint.alpha(white(), 0.46))
+    }
+    if amount >= 0.0 { rounded(rect(x - 2.5, base - amount * box.height / high - 2.5, 5.0, 5.0), 2.5, ink) }
+}
+
+@export("pulse_process_trace")
+pub fn process_trace(move timeline: Object, move box: Rect, move ink: Object, high: f64, samples: [f64]) {
+    provide { Time, NS, Path, Control, Paint, Layer, CGContext, std.Unsafe } {
+        mini_trace(timeline, box, ink, high, { i => samples[i] })
+    }
+}

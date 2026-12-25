@@ -93,7 +93,17 @@ Package {
             "convertPoint:fromView:", "crosshairCursor", "inspect:target:radius:lock:",
             "setLineDash:count:phase:", "NSProcessInfo", "processInfo", "physicalMemory", "pu_paint_wave",
             "pu_paint_tip", "pu_init_chart", "pu_chart_hit", "pu_chart_plot", "pu_refresh_chart",
-            "pu_paint_chart", "pu_chart_track", "pu_chart_cursor", "pu_explore"
+            "pu_paint_chart", "pu_chart_track", "pu_chart_cursor", "pu_explore",
+            "currentContext", "CGContext", "CGContextSetLineWidth", "CGContextSetStrokeColorWithColor",
+            "CGContextSetLineJoin", "CGContextAddLines", "CGContextStrokePath", "pulse_process_trace",
+            "processorCount", "setAccessibilityElement:", "setAccessibilityRole:",
+            "NSAccessibilityGroupRole", "scrollPoint:", "selected", "frameAt:", "cpuTotal", "coreAt:",
+            "setFrameSize:", "pu_init_cores", "pu_selected_core", "pu_select_core", "pu_refresh_cores",
+            "pu_paint_cores", "kIOMainPortDefault", "IORegistryEntryFromPath",
+            "IORegistryEntryGetChildIterator", "IOIteratorNext", "IOObjectRelease",
+            "IORegistryEntryCreateCFProperty", "CFRelease", "isKindOfClass:", "bytes",
+            "devices", "deviceWithID:", "model", "cores", "busy", "renderer", "tiler", "allocated",
+            "pu_init_devices", "pu_refresh_devices", "pu_paint_devices"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

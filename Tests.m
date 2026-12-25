@@ -842,7 +842,7 @@ static void testCores(PUDashboard *view, PUFrame *sample, BOOL images) {
     for (NSView *child in view.subviews) {
         if (![child isKindOfClass:NSScrollView.class] || child.hidden) continue;
         id doc = [(NSScrollView *)child documentView];
-        if ([doc isKindOfClass:PUCoreView.class]) detail = doc;
+        if ([doc isKindOfClass:NSClassFromString(@"PUCoreView")]) detail = doc;
     }
     assert(detail && view.timeline.frame == sample);
     assert(sample.coreCount == NSProcessInfo.processInfo.processorCount);
@@ -921,7 +921,7 @@ static void testGPU(PUDashboard *view, PUFrame *frame, BOOL images) {
     for (NSView *child in view.subviews) {
         if (![child isKindOfClass:NSScrollView.class] || child.hidden) continue;
         id doc = [(NSScrollView *)child documentView];
-        if ([doc isKindOfClass:PUGPUView.class]) detail = doc;
+        if ([doc isKindOfClass:NSClassFromString(@"PUGPUView")]) detail = doc;
     }
     assert(detail && view.timeline.frame == frame && frame.graphics.busiest == frame.sample.gpu);
     for (PUGPUDevice *d in frame.graphics.devices) {

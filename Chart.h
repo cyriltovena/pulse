@@ -11,6 +11,4 @@
 - (void)refresh:(BOOL)animated;
 @end
 
-void PUMiniTrace(PUTimeline *timeline, NSRect graph, NSColor *color, double high,
-                 double (^series)(NSUInteger index));
 NSImage *PUStatusTrace(PUHistory *history);

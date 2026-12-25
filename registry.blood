@@ -1,0 +1,44 @@
+namespace pulse
+
+priv extern service Registry {
+    @c_symbol("kIOMainPortDefault") fn main_port() -> std.ffi.Ptr<u32>
+    fn entry(port: u32, path: std.ffi.CStr) -> u32 = "IORegistryEntryFromPath"
+    fn children(root: u32, plane: std.ffi.CStr, mut iterator: u32) -> i32 = "IORegistryEntryGetChildIterator"
+    fn next(iterator: u32) -> u32 = "IOIteratorNext"
+    fn release(entry: u32) -> i32 = "IOObjectRelease"
+    fn property(entry: u32, name: Object, allocator: u64, options: u32) -> Option<Object> = "IORegistryEntryCreateCFProperty"
+    fn drop(value: Object) = "CFRelease"
+    @objc("isKindOfClass:") fn is_kind(obj: Object, cls: Object) -> bool
+    @objc("bytes") fn bytes(data: Object) -> std.ffi.Ptr<u8>
+}
+
+// Only use a cluster type when the registry associates it with an explicit
+// logical CPU ID. Neither cluster order nor chip type determines the labels.
+priv fn read_cluster(cpu: u32, types: Object) needs { Registry, NS, AppKit, std.Unsafe } {
+    let index = Registry.property(cpu, text(c"logical-cpu-id"), 0, 0) ?? return
+    defer Registry.drop(index)
+    let data = Registry.property(cpu, text(c"cluster-type"), 0, 0) ?? return
+    defer Registry.drop(data)
+    if !Registry.is_kind(index, NS.numbers()) || !Registry.is_kind(data, NS.data()) || NS.length(data) == 0 { return }
+    let kind = Registry.bytes(data).read()
+    if kind == 'E' { NS.put(types, text(c"E"), index) }
+    if kind == 'P' { NS.put(types, text(c"P"), index) }
+}
+
+priv fn cluster_types() -> Object needs { Registry, NS, AppKit, std.Unsafe } {
+    let types = dictionary()
+    let root = Registry.entry(Registry.main_port().read(), c"IODeviceTree:/cpus")
+    if root == 0 { return types }
+    let iterator: u32 = 0
+    let result = Registry.children(root, c"IODeviceTree", mut iterator)
+    let _ = Registry.release(root)
+    if result != 0 { return types }
+    while true {
+        let cpu = Registry.next(iterator)
+        if cpu == 0 { break }
+        read_cluster(cpu, types)
+        let _ = Registry.release(cpu)
+    }
+    let _ = Registry.release(iterator)
+    types
+}

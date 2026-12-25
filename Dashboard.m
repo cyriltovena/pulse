@@ -83,8 +83,8 @@ static PUButton *control(pulse_Object *button) {
     _peak.symbol = @"arrow.up.right.circle";
     _hardware = [self button:NSMakeRect(18, 335, 106, 26) title:@"" label:@"Show CPU cores"
                           action:@selector(toggleHardware:)];
-    _cores = [[PUCoreView alloc] initWithTimeline:timeline];
-    _gpu = [[PUGPUView alloc] initWithTimeline:timeline];
+    _cores = [[NSClassFromString(@"PUCoreView") alloc] initWithTimeline:timeline];
+    _gpu = [[NSClassFromString(@"PUGPUView") alloc] initWithTimeline:timeline];
     _detailScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(17, 378, 444, 230)];
     _detailScroll.drawsBackground = NO;
     _detailScroll.hasVerticalScroller = YES;

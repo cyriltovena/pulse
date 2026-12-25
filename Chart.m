@@ -5,52 +5,6 @@ static void stroke(NSBezierPath *path, CGFloat width, NSColor *color) {
     pulse_stroke(PURef(path), width, PURef(color));
 }
 
-void PUMiniTrace(PUTimeline *timeline, NSRect graph, NSColor *color, double high,
-                 double (^series)(NSUInteger index)) {
-    PUHistory *h = timeline.history;
-    double start = timeline.start, end = timeline.end;
-    double value = timeline.index < h.count ? series(timeline.index) : -1;
-    CGFloat factor = graph.size.width / (end - start);
-    CGFloat base = NSMaxY(graph);
-    // Small chunks keep dense, overlapping strokes cheap at the 15m range.
-    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-    CGContextSetLineWidth(ctx, factor < 1 ? 1 : 1.4);
-    CGContextSetStrokeColorWithColor(ctx, [color colorWithAlphaComponent:.82].CGColor);
-    CGContextSetLineJoin(ctx, kCGLineJoinRound);
-    CGPoint points[20];
-    NSUInteger used = 0;
-    double previous = 0;
-    for (NSUInteger i = 0; i < h.count; i++) {
-        double time = h.samples[i].time;
-        if (time < start) continue;
-        if (time > end) break;
-        double level = series(i);
-        if (level < 0 || time - previous > PUGapSeconds || used == 20) {
-            if (used > 1) {
-                CGContextAddLines(ctx, points, used);
-                CGContextStrokePath(ctx);
-            }
-            if (used == 20 && level >= 0 && time - previous <= PUGapSeconds) {
-                points[0] = points[used - 1];
-                used = 1;
-            } else used = 0;
-        }
-        if (level < 0) continue;
-        points[used++] = CGPointMake(graph.origin.x + (time - start) * factor, base - level * graph.size.height / high);
-        previous = time;
-    }
-    if (used > 1) {
-        CGContextAddLines(ctx, points, used);
-        CGContextStrokePath(ctx);
-    }
-    CGFloat x = graph.origin.x + (timeline.cursor - start) * factor;
-    if (timeline.inspecting)
-        PURound(NSMakeRect(x - .5, graph.origin.y, 1, graph.size.height), .5,
-                [NSColor.whiteColor colorWithAlphaComponent:.46]);
-    if (value >= 0)
-        PURound(NSMakeRect(x - 2.5, base - value * graph.size.height / high - 2.5, 5, 5), 2.5, color);
-}
-
 NSImage *PUStatusTrace(PUHistory *history) {
     // Capture only the small path. An NSImage can redraw after the next tick.
     NSBezierPath *path = [NSBezierPath bezierPath];
