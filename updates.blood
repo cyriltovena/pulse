@@ -1,0 +1,276 @@
+namespace pulse
+
+priv extern service Updates {
+    @objc("checkboxWithTitle:target:action:") fn checkbox(cls: Object, title: Object, owner: Object, action: Selector) -> Object
+    @objc("installedVersion") fn version(delegate: Object) -> Option<Object>
+    @objc("canRestartForUpdate") fn may_restart(delegate: Object) -> bool
+    @objc_class("NSURL") fn urls() -> Object
+    @objc("URLWithString:") fn url(cls: Object, address: Object) -> Option<Object>
+    @objc("openURL:") fn open(workspace: Object, url: Object) -> bool
+    @objc_class("NSTextView") fn text_views() -> Object
+    @objc("scrollableTextView") fn scroll(cls: Object) -> Object
+    @objc("documentView") fn document(scroll: Object) -> Object
+    @objc("setEditable:") fn editable(view: Object, flag: bool)
+    @objc("setRichText:") fn rich(view: Object, flag: bool)
+    @objc("setAutomaticLinkDetectionEnabled:") fn links(view: Object, flag: bool)
+    @objc("setString:") fn contents(view: Object, string: Object)
+    @objc("scrollToBeginningOfDocument:") fn start(view: Object, sender: Option<Object>)
+    @c_symbol("pu_check_updates") fn check() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_installed_version") fn installed() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_can_restart") fn can_restart() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_monitor_back") fn back() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_open_release") fn release() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_draw_updates") fn paint() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+}
+
+priv fn register_updates(owner: Object) needs { Runtime, AppKit, Updates, ReleaseCheck } {
+    method(owner, c"checkForUpdates:", Updates.check().raw(), c"v@:@")
+    register_updater(owner)
+    method(owner, c"installedVersion", Updates.installed().raw(), c"@@:")
+    method(owner, c"canRestartForUpdate", Updates.can_restart().raw(), c"B@:")
+    let cls = Runtime.subclass(Runtime.view(), c"PUUpdates", 0)
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"acceptsFirstResponder", Runtime.yes().raw(), c"B@:")
+    method(cls, c"backToMonitor:", Updates.back().raw(), c"v@:@")
+    method(cls, c"openRelease:", Updates.release().raw(), c"v@:@")
+    method(cls, c"drawRect:", Updates.paint().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(cls)
+}
+
+@c_fn("pu_installed_version")
+priv fn installed_version(this: Object, cmd: Selector) -> Option<Object> {
+    provide { AppKit, Heart, Entry } {
+        Entry.info(Heart.bundle(Heart.bundles()), text(c"CFBundleShortVersionString"))
+    }
+}
+
+// Evaluate at the point of use. A held sample and a stop review cannot survive a restart.
+@c_fn("pu_can_restart")
+priv fn can_restart(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, View, Dashboard, Time, Cores, std.Unsafe } {
+        if app_state(this).read().timer.raw == 0 { return false }
+        let ui = app_views(this)
+        let views = body(ui.dashboard)
+        !Time.inspecting(ui.timeline) && View.hidden(views.stop) &&
+            Dashboard.target(views.process) is .None && !Cores.selected(top(ui.dashboard).hardware)
+    }
+}
+
+priv fn release_button(height: f64) -> Rect { rect(301.0, height - 61.0, 141.0, 36.0) }
+
+priv fn update_view(owner: Object, ui: AppViews) -> Object
+        needs { Runtime, AppKit, Updates, Control, Menu, View, Buttons, Dashboard, Paint, Cores, Panel, Layer, Navigation, std.Unsafe } {
+    if get(ui.panel, c"puUpdates") is .Some(view) { return view }
+    let box = Menu.bounds(ui.dashboard)
+    let view = Control.init(Runtime.alloc(Runtime.named(c"PUUpdates")), box)
+    defer Runtime.release(view)
+    View.resize(view, WIDTH_SIZABLE | HEIGHT_SIZABLE)
+    accessibility_group(view, text(c"Pulse updates"))
+    let back = button(view, rect(14.0, 14.0, 71.0, 30.0), c"Back", c"Back to monitor", c"backToMonitor:")
+    Control.symbol(back, text(c"chevron.left"))
+    Control.tint(back, .Some(white()))
+    let check = button(view, rect(364.0, 14.0, 84.0, 30.0), c"", c"Check again", c"checkForUpdates:")
+    Control.symbol(check, text(c"arrow.clockwise"))
+    Control.tint(check, .Some(white()))
+    AppKit.target(check, owner)
+    keep(view, c"puCheck", .Some(check))
+    let release = button(view, release_button(box.height),
+                         c"View release", c"View release on GitHub", c"openRelease:")
+    Control.symbol(release, text(c"arrow.up.right"))
+    Control.tint(release, .Some(white()))
+    keep(view, c"puRelease", .Some(release))
+    let action = button(view, release_button(box.height), c"", c"Install update", c"installUpdate:")
+    AppKit.target(action, owner)
+    Control.tint(action, .Some(white()))
+    View.resize(action, 8) // NSViewMinYMargin
+    keep(view, c"puAction", .Some(action))
+    let automatic = Updates.checkbox(Buttons.button(), text(c"Install future updates automatically"), owner,
+                                     AppKit.selector(c"toggleAutoUpdates:"))
+    Buttons.font(automatic, font(12.5, Paint.medium().read()))
+    Control.help(automatic, text(c"Check daily and install verified updates when idle. You choose when to restart."))
+    Control.frame(automatic, rect(21.0, box.height - 66.0, 272.0, 25.0))
+    View.resize(automatic, 8)
+    Control.add(view, automatic)
+    keep(view, c"puAutomatic", .Some(automatic))
+
+    // GitHub text is selectable, but never HTML, an action or an automatic link.
+    let scroll = Updates.scroll(Updates.text_views())
+    let notes = Updates.document(scroll)
+    Control.frame(scroll, rect(29.0, 187.0, box.width - 58.0, box.height - 289.0))
+    View.resize(scroll, WIDTH_SIZABLE | HEIGHT_SIZABLE)
+    Dashboard.background(scroll, false)
+    Dashboard.autohide(scroll, true)
+    Dashboard.background(notes, false)
+    Updates.editable(notes, false)
+    Updates.rich(notes, false)
+    Updates.links(notes, false)
+    Buttons.font(notes, font(14.0, Paint.regular().read()))
+    Dashboard.color(notes, color(0xe4e1e9))
+    Control.add(view, scroll)
+    keep(view, c"puNotes", .Some(notes))
+    keep(ui.panel, c"puMonitor", .Some(Navigation.content(ui.panel)))
+    keep(ui.panel, c"puUpdates", .Some(view))
+    install_backdrop(ui.panel, view, Panel.lookup(c"NSGlassEffectView"))
+    // Keep the menu bar anchor fixed and give long notes their own scroll view.
+    Menu.resize(ui.panel, Size { width: box.width, height: std.num.min(556.0, box.height) })
+    focus(view)
+    view
+}
+
+@c_fn("pu_check_updates")
+priv fn check_updates(this: Object, cmd: Selector, sender: Option<Object>) {
+    provide { Runtime, AppKit, Updates, ReleaseCheck, Control, Menu, View, Buttons, Dashboard, Paint, Cores,
+              Panel, Layer, Navigation, Chart, NS, transfusion.Native, std.Unsafe } {
+        if app_state(this).read().timer.raw == 0 { return }
+        let ui = app_views(this)
+        if !Menu.visible(ui.panel) { toggle_panel(ui.button, ui.panel, ui.dashboard) }
+        if !Menu.visible(ui.panel) { return }
+        let view = update_view(this, ui)
+        begin_check(this, view, sender)
+    }
+}
+
+// Keep the original glass surface and dashboard intact, including the inspection cursor.
+priv fn close_updates(panel: Object) needs { Runtime, AppKit, ReleaseCheck, Panel, View, Menu, Application } {
+    if get(panel, c"puUpdates") is .None { return }
+    if Application.delegate(panel) is .Some(owner) { ReleaseCheck.cancel(owner) }
+    if get(panel, c"puMonitor") is .Some(monitor) {
+        let bounds = Menu.bounds(monitor)
+        Menu.resize(panel, Size { width: bounds.width, height: bounds.height })
+        Panel.content(panel, monitor)
+    }
+    keep(panel, c"puMonitor", .None)
+    keep(panel, c"puUpdates", .None)
+    if Menu.visible(panel) && get(panel, c"dashboard") is .Some(dashboard) {
+        View.refresh(dashboard, false)
+        focus(dashboard)
+    }
+}
+
+@c_fn("pu_monitor_back")
+priv fn monitor_back(this: Object, cmd: Selector, sender: Option<Object>) {
+    provide { Runtime, AppKit, ReleaseCheck, Panel, View, Menu, Application } {
+        if Menu.window(this) is .Some(panel) { close_updates(panel) }
+    }
+}
+
+@c_fn("pu_open_release")
+priv fn open_release(this: Object, cmd: Selector, sender: Option<Object>) {
+    provide { Runtime, AppKit, Updates, Icons, Control } {
+        let url = get(this, c"puLink") ?? return
+        if !Updates.open(Icons.shared(Icons.workspaces()), url) {
+            set_update_title(this, text(c"Couldn’t open the release"))
+        }
+    }
+}
+
+priv fn set_update_title(view: Object, title: Object) needs { Runtime, AppKit, Control } {
+    if get(view, c"puTitle") is .Some(old) && AppKit.equal(old, title) { return }
+    keep(view, c"puTitle", .Some(title))
+    Control.value(view, .Some(title))
+    Control.invalidate(view, true)
+}
+
+priv fn show_pending(view: Object, automatic: bool) needs { Runtime, AppKit, Updates, Dashboard, Control, Menu, View } {
+    let display = UpdateDisplay { status: .Checking, automatic }
+    if automatic {
+        display.hint = c"Automatic updates on"
+        display.detail = c"You choose when to restart."
+    }
+    show_result(view, text(c"Checking for updates…"), text(c"Looking for the latest stable release on GitHub."), .None, display)
+}
+
+priv fn show_result(view: Object, title: Object, notes: Object, url: Option<Object>, display: UpdateDisplay)
+        needs { Runtime, AppKit, Updates, Dashboard, Control, Menu, View } {
+    if url is .None {
+        keep(view, c"puSource", .None)
+        keep(view, c"puTag", .None)
+    }
+    set_update_title(view, title)
+    keep(view, c"puLink", url)
+    // Progress reports must leave a scrolled or selected changelog intact.
+    if get(view, c"puNotes") is .Some(body) &&
+       !(get(view, c"puText") is .Some(old) && AppKit.equal(old, notes)) {
+        keep(view, c"puText", .Some(notes))
+        Control.label(body, text(if url is .Some { c"Release notes" } else { c"Update status" }))
+        Updates.contents(body, notes)
+        Updates.start(body, .None)
+    }
+    if get(view, c"puCheck") is .Some(button) {
+        let retry = !(display.status is .Checking) && (url is .None || install_failed(display.status))
+        AppKit.title(button, text(if retry { c"Retry" } else { c"" }))
+        Control.frame(button, if retry { rect(364.0, 14.0, 84.0, 30.0) } else { rect(414.0, 14.0, 34.0, 30.0) })
+        AppKit.hidden(button, update_locked(display.status))
+        Dashboard.enable(button, !(display.status is .Checking) && !update_locked(display.status))
+    }
+    let primary = !(display.step is .Manual)
+    if get(view, c"puRelease") is .Some(link) {
+        AppKit.hidden(link, url is .None)
+        // The link moves into the notes header when the provider offers a primary action.
+        View.resize(link, if primary { 0 } else { 8 })
+        Control.frame(link, if primary { rect(307.0, 148.0, 119.0, 28.0) } else { release_button(Menu.bounds(view).height) })
+    }
+    if get(view, c"puAction") is .Some(button) {
+        AppKit.hidden(button, !primary)
+        Dashboard.enable(button, primary)
+        if primary {
+            let restart = display.step is .Restart
+            let label = text(if restart { c"Restart Pulse" } else { c"Install update" })
+            AppKit.action(button, AppKit.selector(if restart { c"restartUpdate:" } else { c"installUpdate:" }))
+            AppKit.title(button, label)
+            Control.label(button, label)
+            Control.symbol(button, text(if restart { c"arrow.clockwise" } else { c"arrow.down.circle" }))
+        }
+    }
+    if get(view, c"puAutomatic") is .Some(check) {
+        AppKit.hidden(check, !display.preference)
+        Menu.state(check, if display.automatic { 1 } else { 0 })
+    }
+    keep(view, c"puHint", if display.preference { .None } else { .Some(text(display.hint)) })
+    keep(view, c"puDetail", .Some(text(display.detail)))
+    Control.invalidate(view, true)
+}
+
+priv fn check_failed(view: Object, message: Object) needs { Runtime, AppKit, Updates, Dashboard, Control, Menu, View } {
+    show_result(view, text(c"Couldn’t check for updates"), message, .None, UpdateDisplay {})
+}
+
+@c_fn("pu_draw_updates")
+priv fn draw_updates(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, Menu, View, Control, NS, Icons, Heart, Paint,
+              Collections, Path, Surface, CGContext, std.Unsafe } {
+        let box = Menu.bounds(this)
+        draw_glass(box)
+        let dim = color(0xbdb9c7)
+        let medium = Paint.medium().read()
+        let strong = Paint.semibold().read()
+        let bottom = box.height - 81.0
+        draw_text(text(c"Pulse updates"), rect(90.0, 14.0, 284.0, 30.0), font(15.0, strong), white(), CENTER)
+        if heart_image() is .Some(image) { draw_image(image, rect(16.0, 60.0, 63.0, 63.0)) }
+        let title = get(this, c"puTitle") ?? return
+        draw_text(title, rect(88.0, 64.0, 358.0, 29.0), font(21.0, Paint.bold().read()), white(), LEFT)
+        let version = get(this, c"puInstalled") ?? text(c"—")
+        let source = get(this, c"puSource") ?? text(c"")
+        let detail = if NS.length(source) == 0 { text(c"") } else { join([text(c"  ·  "), source]) }
+        draw_text(join([text(c"Installed  "), version, detail]), rect(89.0, 94.0, 355.0, 23.0), font(12.5, medium), dim, LEFT)
+        let success = get(this, c"puLink") is .Some
+        let heading = if success { c"Release notes" } else { c"Update check" }
+        rounded(rect(18.0, 137.0, 428.0, bottom - 137.0), 14.0, Paint.alpha(white(), 0.045))
+        let label = if get(this, c"puTag") is .Some(tag) {
+            join([text(heading), text(c"  ·  "), tag])
+        } else { text(heading) }
+        draw_text(label, rect(34.0, 148.0, 221.0, 28.0), font(15.0, strong), white(), LEFT)
+        if get(this, c"puAction") is .Some(button) && View.hidden(button) {
+            draw_text(release_text(PULSE_REPO), rect(261.0, 148.0, 167.0, 28.0), font(12.0, medium), dim, RIGHT)
+        }
+        if success {
+            rounded(release_button(box.height), 9.0, color(0xc72042))
+        }
+        if get(this, c"puHint") is .Some(hint) {
+            draw_text(hint, rect(23.0, bottom + 15.0, 265.0, 23.0), font(13.0, strong), white(), LEFT)
+        }
+        if get(this, c"puDetail") is .Some(detail) {
+            draw_text(detail, rect(23.0, bottom + 37.0, 272.0, 22.0), font(12.0, medium), dim, LEFT)
+        }
+    }
+}

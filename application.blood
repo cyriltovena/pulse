@@ -78,7 +78,7 @@ priv extern service Launcher {
     @c_symbol("pu_release_app") fn release_app() -> std.ffi.CFn<fn(Object, Selector) -> ()>
 }
 
-priv fn register_application() needs { Runtime, AppKit, Launcher } {
+priv fn register_application() needs { Runtime, AppKit, Launcher, Updates, ReleaseCheck } {
     let cls = Runtime.subclass(Runtime.object(), c"Pulse", 0)
     add_storage<AppState>(cls, c"_puApp")
     add_storage<AppViews>(cls, c"_puAppViews")
@@ -100,6 +100,7 @@ priv fn register_application() needs { Runtime, AppKit, Launcher } {
     method(cls, c"applicationDidFinishLaunching:", Launcher.launch().raw(), c"v@:@")
     method(cls, c"applicationWillTerminate:", Launcher.will_terminate().raw(), c"v@:@")
     method(cls, c"dealloc", Launcher.release_app().raw(), c"v@:")
+    register_updates(cls)
     register_record(cls, c"_puApp")
 }
 
@@ -149,7 +150,7 @@ priv fn defaults() -> Object needs { Launcher } { Launcher.preferences(Launcher.
 @c_fn("pu_launch")
 priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
     provide { Runtime, AppKit, Application, Launcher, Paint, Buttons, Heart, Status, Path, Chart, Menu, Table, Control,
-              Timer, Queue, Panel, std.Unsafe } {
+              Timer, Queue, Panel, Updates, ReleaseCheck, transfusion.Native, std.Unsafe } {
         let timeline = Runtime.new(Runtime.named(c"PUTimeline"))
         defer Runtime.release(timeline)
         keep(this, c"timeline", .Some(timeline))
@@ -169,6 +170,7 @@ priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
         storage<AppViews>(this, c"_puAppViews").write(AppViews { timeline, sampler, button, menu: options, panel, dashboard })
         let timer = start_sampling(sampler)
         app_state(this).write(AppState { timer, items, menu_open: false, login_failed: false })
+        start_updates(this)
         let args = Launcher.arguments(Chart.info(Chart.info_class()))
         let pinned = Launcher.contains(args, text(c"--pin"))
         Launcher.pin(dashboard, pinned)
@@ -178,7 +180,10 @@ priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
 
 @c_fn("pu_will_terminate")
 priv fn will_terminate(this: Object, cmd: Selector, note: Option<Object>) {
-    provide { Runtime, Timer, std.Unsafe } { stop_sampling(this) }
+    provide { Runtime, Timer, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
+        stop_updates(this)
+        stop_sampling(this)
+    }
 }
 
 @c_fn("pu_release_app")
@@ -202,7 +207,8 @@ priv fn display_frame(this: Object, cmd: Selector, frame: Object) {
         Launcher.image(ui.button, status_image(history))
         let summary = join([text(c"Pulse  ·  CPU "), cpu, text(c"  ·  Memory "), reading(MEMORY_KEY, sample.memory)])
         Control.label(ui.button, summary)
-        if Menu.visible(ui.panel) && !app_state(this).read().menu_open && !Time.inspecting(ui.timeline) {
+        if Menu.visible(ui.panel) && !app_state(this).read().menu_open && !Time.inspecting(ui.timeline) &&
+           Menu.window(ui.dashboard) is .Some {
             View.refresh(ui.dashboard, true)
         }
     }
@@ -280,7 +286,7 @@ priv fn toggle_docker(this: Object, cmd: Selector, sender: Object) {
     }
 }
 
-priv fn toggle(delegate: Object) needs { Runtime, Application, Launcher, Panel, Menu, std.Unsafe } {
+priv fn toggle(delegate: Object) needs { Runtime, Application, Launcher, Panel, Menu, Chart, std.Unsafe } {
     let ui = app_views(delegate)
     if Launcher.current(app()) is .Some(event) &&
        (Panel.event_type(event) == 4 || (Application.flags(event) & CONTROL_KEY) != 0) {
@@ -292,7 +298,7 @@ priv fn toggle(delegate: Object) needs { Runtime, Application, Launcher, Panel, 
 
 @c_fn("pu_toggle_status")
 priv fn toggle_status(this: Object, cmd: Selector, sender: Option<Object>) {
-    provide { Runtime, Application, Launcher, Panel, Menu, std.Unsafe } { toggle(this) }
+    provide { Runtime, Application, Launcher, Panel, Menu, Chart, std.Unsafe } { toggle(this) }
 }
 
 @c_fn("pu_resign_key")
@@ -305,7 +311,7 @@ priv fn resign_key(this: Object, cmd: Selector, note: Option<Object>) {
 
 @c_fn("pu_reopen")
 priv fn reopen(this: Object, cmd: Selector, sender: Object, visible: bool) -> bool {
-    provide { Runtime, Application, Launcher, Panel, Menu, std.Unsafe } {
+    provide { Runtime, Application, Launcher, Panel, Menu, Chart, std.Unsafe } {
         if !Menu.visible(app_views(this).panel) { toggle(this) }
         true
     }

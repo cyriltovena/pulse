@@ -60,7 +60,7 @@ priv fn run_application() -> u8 needs { Runtime, Entry, Application, Table } {
 pub fn main() -> u8 {
     provide { Runtime, AppKit, Entry, Chart, NS, Heart, Filter, Launcher, Timer, Time, Rows, Surface, Inspector, Cores,
               Collections, Format, Application, Table, Search, Buttons, Tiles, Device, Target, Sockets, Sampler, History,
-              Timeline, Status, Accelerator, Docker, Nettop, RankingView, Identity, Frame, Review, Cells, Dashboard, Navigation, Panel } {
+              Timeline, Status, Accelerator, Docker, Nettop, RankingView, Identity, Frame, Review, Cells, Dashboard, Navigation, Panel, Updates, ReleaseCheck } {
         let pool = Runtime.push()
         defer Runtime.pop(pool)
         let args = Launcher.arguments(Chart.info(Chart.info_class()))

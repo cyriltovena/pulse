@@ -63,17 +63,27 @@ priv fn set_dashboard(this: Object, cmd: Selector, view: Object) {
 
 @c_fn("pu_order_out")
 priv fn order_out(this: Object, cmd: Selector, sender: Option<Object>) {
-    provide { Runtime, AppKit, Panel } {
+    provide { Runtime, AppKit, Panel, Menu, View, ReleaseCheck, Application } {
+        // AppKit can call orderOut: again through windowDidResignKey:.
+        // Both calls must act on the surface that started the dismissal.
+        let updating = get(this, c"puUpdates") is .Some
         Panel.hide(this, Runtime.named(c"PUPanel"), sender)
-        if get(this, c"dashboard") is .Some(view) { Panel.dismiss(view) }
+        if updating {
+            close_updates(this)
+        } else if get(this, c"dashboard") is .Some(view) { Panel.dismiss(view) }
     }
 }
 
 @c_fn("pu_send_event")
 priv fn send_event(this: Object, cmd: Selector, event: Object) {
-    provide { Runtime, AppKit, Panel, Application, Menu } {
+    provide { Runtime, AppKit, Panel, Application, Menu, View, ReleaseCheck } {
         if Panel.event_type(event) == 10 {
-            if get(this, c"dashboard") is .Some(view) && Panel.handle(view, event) { return }
+            if get(this, c"puUpdates") is .Some {
+                if Application.key(event) == 53 {
+                    close_updates(this)
+                    return
+                }
+            } else if get(this, c"dashboard") is .Some(view) && Panel.handle(view, event) { return }
             if Application.key(event) == 53 {
                 Menu.hide(this, .None)
                 return

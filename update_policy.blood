@@ -1,0 +1,156 @@
+namespace pulse
+
+@derive(Copy)
+priv enum UpdateStep { Manual, Install, Restart }
+
+// The shared provider grants each install. A release tag, source label or
+// previous check alone never grants permission to replace or restart Pulse.
+priv fn update_step(snapshot: transfusion.Snapshot, busy: bool) -> UpdateStep {
+    if busy { return .Manual }
+    let .Some(release) = snapshot.release else { return .Manual }
+    if !release.available || transfusion.release_url(PULSE_REPO, release.tag) is .None { return .Manual }
+    let verified = transfusion.action(snapshot.installation, false)
+    if verified is .ShowRelease || verified is .Defer { return .Manual }
+    if snapshot.status is .RestartRequired { return .Restart }
+    if !(snapshot.status is .Available) { return .Manual }
+    if (verified is .UpgradeFormula && snapshot.action is .UpgradeFormula) ||
+       (verified is .AskSparkle && snapshot.action is .AskSparkle) { return .Install }
+    .Manual
+}
+
+priv fn update_locked(status: transfusion.Status) -> bool {
+    status is .Installing || status is .RestartRequired || status is .Restarting
+}
+
+priv fn update_menu_title(status: transfusion.Status) -> std.ffi.CStr {
+    match status {
+        .Installing => c"Update in Progress…"
+        .RestartRequired => c"Update Ready to Restart…"
+        .Restarting => c"Restarting Pulse…"
+        s if install_failed(s) => c"Update Failed…"
+        _ => c"Check for Updates…"
+    }
+}
+
+priv fn install_failed(status: transfusion.Status) -> bool {
+    status is .Failed(.Upgrade) || status is .Failed(.Signature) ||
+        status is .Failed(.Provider) || status is .Failed(.Relaunch)
+}
+
+// The checkbox is available only with a verified offer, or to turn off
+// a previous choice. Pending restarts always show the history warning.
+@derive(Copy)
+priv struct UpdateDisplay {
+    status: transfusion.Status = .Idle
+    step: UpdateStep = .Manual
+    preference: bool = false
+    automatic: bool = false
+    hint: std.ffi.CStr = c"Manual updates only"
+    detail: std.ffi.CStr = c"Pulse checks only when you ask."
+}
+
+priv fn update_display(snapshot: transfusion.Snapshot, busy: bool, automatic: bool) -> UpdateDisplay {
+    let status = snapshot.status
+    let step = update_step(snapshot, busy)
+    let result = UpdateDisplay { status, step, automatic }
+    if status is .RestartRequired {
+        if busy {
+            result.hint = c"Inspection active"
+            result.detail = c"Finish your inspection before you restart."
+        } else {
+            result.hint = c"Restart clears local history"
+            result.detail = c"Choose Back to keep this session."
+        }
+    } else if status is .Restarting && busy {
+        result.hint = c"Restart paused"
+        result.detail = c"Quit Pulse after you finish inspecting."
+    } else if status is .Installing || status is .Restarting {
+        result.hint = c"Update in progress"
+        result.detail = c"You can return to the monitor."
+    } else if status is .Failed(.Relaunch) {
+        result.hint = c"Your session is still open"
+        result.detail = c"Reopen the updated app when ready."
+    } else if install_failed(status) {
+        result.hint = if status is .Failed(.Signature) { c"Signature check failed" } else { c"Installation stopped" }
+        result.detail = c"Review the release before you retry."
+    } else if step is .Install || (automatic && snapshot.action is .Defer) {
+        result.preference = true
+        result.detail = if busy { c"Inspection active. Updates wait." }
+            else { c"Daily checks. You choose when to restart." }
+    } else if busy {
+        result.hint = c"Inspection active"
+        result.detail = c"Back returns to your selection."
+    } else if snapshot.installation is .Homebrew(.Pinned) {
+        result.hint = c"Pinned in Homebrew"
+        result.detail = c"Pulse leaves this version in place."
+    } else if status is .Available && snapshot.installation is .Homebrew(.Unavailable) {
+        result.hint = c"Update through Homebrew"
+        result.detail = c"The local tap has no verified upgrade."
+    } else if automatic {
+        result.hint = c"Automatic updates on"
+        result.detail = c"Only verified updates can install."
+    }
+    result
+}
+
+test "only verified providers can offer the next update step, with a fresh host veto" {
+    let release = transfusion.Release { version: "0.1.5", tag: "v0.1.5", notes: "", available: true }
+    let snapshot = transfusion.Snapshot {
+        status: .Available, release: .Some(release), installation: .Homebrew(.Ready),
+        action: .UpgradeFormula, progress: .None, http_status: 200
+    }
+    assert update_step(snapshot, false) is .Install
+    assert update_step(snapshot, true) is .Manual
+    snapshot.action = .ShowRelease
+    assert update_step(snapshot, false) is .Manual
+    snapshot.action = .Defer
+    assert update_step(snapshot, false) is .Manual
+    snapshot.action = .AskSparkle
+    assert update_step(snapshot, false) is .Manual
+    snapshot.installation = .Direct
+    assert update_step(snapshot, false) is .Install
+    snapshot.status = .Installing
+    assert update_step(snapshot, false) is .Manual
+    snapshot.status = .RestartRequired
+    snapshot.action = .ShowRelease
+    assert update_step(snapshot, false) is .Restart
+    assert update_step(snapshot, true) is .Manual
+    snapshot.installation = .Homebrew(.Ready)
+    assert update_step(snapshot, false) is .Restart
+    snapshot.status = .Failed(.Relaunch)
+    assert update_step(snapshot, false) is .Manual
+    snapshot.status = .Available
+    snapshot.action = .UpgradeFormula
+    for source in [transfusion.Installation.Unknown, .Homebrew(.Pinned), .Homebrew(.Unavailable)] {
+        snapshot.installation = source
+        assert update_step(snapshot, false) is .Manual
+        snapshot.status = .RestartRequired
+        assert update_step(snapshot, false) is .Manual
+        snapshot.status = .Available
+    }
+    snapshot.installation = .Homebrew(.Ready)
+    snapshot.release = .None
+    assert update_step(snapshot, false) is .Manual
+}
+
+test "automatic installs start off and only a verified offer can invite consent" {
+    let release = transfusion.Release { version: "0.1.5", tag: "v0.1.5", notes: "", available: true }
+    let snapshot = transfusion.Snapshot {
+        status: .Available, release: .Some(release), installation: .Unknown,
+        action: .ShowRelease, progress: .None, http_status: 200
+    }
+    assert !update_display(snapshot, false, false).preference
+    assert !update_display(snapshot, false, true).preference
+    snapshot.installation = .Homebrew(.Ready)
+    snapshot.action = .UpgradeFormula
+    let choice = update_display(snapshot, false, false)
+    assert choice.preference && !choice.automatic && choice.step is .Install
+    assert !update_display(snapshot, true, false).preference
+    snapshot.status = .Installing
+    snapshot.progress = .Some(72)
+    assert snapshot.release is .Some(item) && update_title(snapshot, item) == "Installing Pulse · 72%"
+    snapshot.status = .RestartRequired
+    let ready = update_display(snapshot, false, true)
+    assert ready.step is .Restart && !ready.preference
+    assert update_display(snapshot, true, true).step is .Manual
+}

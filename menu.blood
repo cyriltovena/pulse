@@ -38,6 +38,8 @@ pub struct MenuItems {
     pub login: Object
     pub settings: Object
     pub docker: Object
+    pub updates: Object
+    pub disable_updates: Object
 }
 
 priv fn option(menu: Object, target: Object, label: std.ffi.CStr, action: std.ffi.CStr) -> Object needs { AppKit, Menu } {
@@ -53,9 +55,12 @@ priv fn menu(menu: Object, button: Object, target: Object) -> MenuItems needs { 
     let login = option(menu, target, c"Open at Login", c"toggleLogin:")
     let settings = option(menu, target, c"Login Items Settings…", c"openLoginSettings:")
     let docker = option(menu, target, c"Monitor Local Docker", c"toggleDocker:")
+    let updates = option(menu, target, c"Check for Updates…", c"checkForUpdates:")
+    let disable_updates = option(menu, target, c"Turn Off Automatic Updates", c"toggleAutoUpdates:")
+    AppKit.hidden(disable_updates, true)
     Menu.add(menu, Menu.separator(Menu.item()))
     let _ = Menu.insert(menu, text(c"Quit Pulse"), AppKit.selector(c"terminate:"), text(c"q"))
-    MenuItems { login, settings, docker }
+    MenuItems { login, settings, docker, updates, disable_updates }
 }
 
 @repr(C) @derive(Copy)
@@ -87,7 +92,7 @@ priv fn panel_origin(screen: Rect, anchor: Rect, size: Size) -> Point {
     Point { x: x.round(), y: std.num.max(top, screen.y + size.height + 4.0).round() }
 }
 
-priv fn toggle_panel(button: Object, panel: Object, dashboard: Object) needs { Menu } {
+priv fn toggle_panel(button: Object, panel: Object, dashboard: Object) needs { Menu, Chart } {
     if Menu.visible(panel) {
         Menu.hide(panel, .None)
         return
@@ -101,7 +106,8 @@ priv fn toggle_panel(button: Object, panel: Object, dashboard: Object) needs { M
     let size = Menu.fit(dashboard, visible.height - 10.0)
     Menu.resize(panel, size)
     Menu.position(panel, panel_origin(visible, anchor, size))
-    Menu.live(dashboard)
+    // A normal close already dismisses inspection. The updates page preserves it.
+    Chart.changed(dashboard)
     Menu.show(panel, .None)
     let _ = Menu.focus(panel, dashboard)
 }
