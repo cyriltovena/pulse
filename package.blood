@@ -166,7 +166,12 @@ Package {
             "pu_frame_agents", "pu_attributed_cpu", "pu_frame_monitoring", "pu_assign_records",
             "pu_process_at", "pu_with_parent", "pu_port_process", "pu_process_data", "pu_matches_filter",
             "pu_frame_cores",
-            "getObjects:range:"
+            "getObjects:range:",
+            "layout", "setNeedsLayout:", "setAutoresizingMask:", "isHidden", "timeline", "refresh:",
+            "inspectProcess:", "reviewStop:", "showMembers:", "parent", "setHasDestructiveAction:",
+            "initWithProcess:", "stopForced:", "NSError", "NSPOSIXErrorDomain",
+            "errorWithDomain:code:userInfo:", "localizedDescription", "pu_init_review", "pu_layout_review",
+            "pu_present_review", "pu_dismiss_review", "pu_stop_process", "pu_paint_review"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

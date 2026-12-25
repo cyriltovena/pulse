@@ -1,0 +1,33 @@
+namespace pulse
+
+priv const WIDTH_SIZABLE: u64 = 2
+priv const HEIGHT_SIZABLE: u64 = 16
+
+priv extern service View {
+    @objc_super("layout") fn layout(view: Object, cls: Object)
+    @objc("setNeedsLayout:") fn relayout(view: Object, value: bool)
+    @objc("setAutoresizingMask:") fn resize(view: Object, mask: u64)
+    @objc("isHidden") fn hidden(view: Object) -> bool
+    @objc("timeline") fn timeline(view: Object) -> Object
+    @objc("refresh:") fn refresh(view: Object, animated: bool)
+    @objc("inspectProcess:") fn inspect(view: Object, process: Option<Object>)
+    @objc("reviewStop:") fn review(view: Object, process: Object)
+    @objc("showMembers:") fn members(view: Object, process: Object)
+    @objc("parent") fn parent(process: Object) -> Option<Object>
+}
+
+// Resolve callbacks through the native view hierarchy. Detached table rows
+// and inspectors can never retain a dashboard or send it stale actions.
+priv fn dashboard_for(view: Object) -> Option<Object> needs { Runtime, Chart, Registry } {
+    let owner = Chart.parent(view)
+    let cls = Runtime.named(c"PUDashboard")
+    while owner is .Some(parent) {
+        if Registry.is_kind(parent, cls) { return .Some(parent) }
+        owner = Chart.parent(parent)
+    }
+    .None
+}
+
+priv fn focus(view: Object) needs { Menu } {
+    if Menu.window(view) is .Some(window) { let _ = Menu.focus(window, view) }
+}

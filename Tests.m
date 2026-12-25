@@ -1325,7 +1325,7 @@ static void testPanel(Pulse *app, BOOL images) {
     [view layoutSubtreeIfNeeded];
     PUStopPanel *panel = nil;
     for (NSView *child in view.subviews)
-        if ([child isKindOfClass:PUStopPanel.class]) panel = (PUStopPanel *)child;
+        if ([child isKindOfClass:NSClassFromString(@"PUStopPanel")]) panel = (PUStopPanel *)child;
     assert(panel && panel.hidden);
     PUButton *stop = visibleStop(view);
     if (stop) {

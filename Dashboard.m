@@ -127,11 +127,7 @@ static PUButton *control(pulse_Object *button) {
     _startDocker.symbol = @"shippingbox.fill";
     _startDocker.tint = PUAccent(PUNetwork);
     _startDocker.accessibilityHelp = @"Only read local containers. This can keep Docker awake. Turn it off in the Pulse menu.";
-    _stopPanel = [[PUStopPanel alloc] initWithFrame:self.bounds];
-    _stopPanel.onDismiss = ^{
-        [weakSelf.timeline goLive];
-        [weakSelf refresh:NO];
-    };
+    _stopPanel = [[NSClassFromString(@"PUStopPanel") alloc] initWithFrame:self.bounds];
     [self addSubview:_stopPanel];
     [self refresh:NO];
     return self;
