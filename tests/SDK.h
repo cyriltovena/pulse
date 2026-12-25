@@ -135,6 +135,14 @@ static void checkSignature(Class cls, Method method, const char *types) {
 }
 
 static void testRuntimeSignatures(void) {
+    // The delegate must work even when macOS omits its protocol metadata.
+    Class app = objc_getClass("Pulse");
+    Protocol *delegate = objc_getProtocol("NSApplicationDelegate");
+    assert(app && (!delegate || class_conformsToProtocol(app, delegate)));
+    assert(class_getInstanceMethod(app, @selector(applicationDidFinishLaunching:)));
+    assert(class_getInstanceMethod(app, @selector(applicationShouldTerminate:)));
+    assert(class_getInstanceMethod(app, @selector(applicationWillTerminate:)));
+
     unsigned count, overrides = 0, delegates = 0, registered = 0, methods = 0;
     Class *classes = objc_copyClassList(&count);
     for (unsigned i = 0; i < count; i++) {

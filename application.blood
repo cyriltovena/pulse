@@ -85,7 +85,9 @@ priv fn register_application() needs { Runtime, AppKit, Launcher, Updates, Relea
     let cls = Runtime.subclass(Runtime.object(), c"Pulse", 0)
     add_storage<AppState>(cls, c"_puApp")
     add_storage<AppViews>(cls, c"_puAppViews")
-    conform(cls, c"NSApplicationDelegate")
+    // macOS 15 can omit this protocol from the runtime. AppKit still
+    // calls the delegate methods below by selector.
+    let _ = conform_if_available(cls, c"NSApplicationDelegate")
     conform(cls, c"NSWindowDelegate")
     method(cls, c"item", Runtime.property().raw(), c"@@:")
     method(cls, c"panel", Runtime.property().raw(), c"@@:")

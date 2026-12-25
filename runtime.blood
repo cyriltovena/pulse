@@ -5,7 +5,7 @@ namespace pulse
 priv extern service Runtime {
     @objc_class("NSObject") fn object() -> Object
     @objc_super("init") fn init(obj: Object, cls: Object) -> Option<Object>
-    fn proto(name: std.ffi.CStr) -> Object = "objc_getProtocol"
+    fn proto(name: std.ffi.CStr) -> Option<Object> = "objc_getProtocol"
     fn conform(cls: Object, proto: Object) -> bool = "class_addProtocol"
     fn named(name: std.ffi.CStr) -> Object = "objc_getClass"
     fn class_of(instance: Object) -> Object = "object_getClass"
@@ -123,9 +123,16 @@ pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Button
     true
 }
 
-priv fn conform(cls: Object, name: std.ffi.CStr) needs { Runtime } {
-    let added = Runtime.conform(cls, Runtime.proto(name))
+priv fn conform_if_available(cls: Object, name: std.ffi.CStr) -> bool needs { Runtime } {
+    let .Some(proto) = Runtime.proto(name) else { return false }
+    let added = Runtime.conform(cls, proto)
     assert added
+    true
+}
+
+priv fn conform(cls: Object, name: std.ffi.CStr) needs { Runtime } {
+    let available = conform_if_available(cls, name)
+    assert available
 }
 
 // Inline records need nullable handles without an extra allocation for
