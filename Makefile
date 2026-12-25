@@ -1,13 +1,14 @@
 BLOOD ?= $(HOME)/.blood/bin/blood
 ICON_BLOOD = $(if $(findstring /,$(BLOOD)),$(abspath $(BLOOD)),$(BLOOD))
 export MACOSX_DEPLOYMENT_TARGET = 15.0
+export BLOOD_CPU = generic
 APP = build/Pulse.app/Contents
 BIN = $(APP)/MacOS/Pulse
 BLOOD_FLAGS = --release --lto full
 BLOOD_SOURCES = $(wildcard *.blood) package.lock
 TEST_HEADERS = $(wildcard tests/*.h) build/pulse.h
 NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
-CLANG = xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=15.0 -Ibuild
+CLANG = xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=15.0 -Ibuild
 LIBS = build/libpulse.dylib -Wl,-rpath,@loader_path -framework AppKit -framework IOKit -framework QuartzCore -framework ServiceManagement -lcurl
 
 .PHONY: all test run capture demo release
@@ -15,8 +16,12 @@ all: $(BIN)
 
 # The test harness calls the same Blood classes through the native ABI.
 build/lib%.dylib build/%.h: %.blood $(BLOOD_SOURCES) Makefile
-	mkdir -p build
-	$(BLOOD) build $* $(BLOOD_FLAGS) --emit cdylib --emit-header build/$*.h -o build/lib$*.dylib
+	mkdir -p build/arm64 build/x86_64
+	$(BLOOD) build $* $(BLOOD_FLAGS) --target macos-arm64 --emit cdylib --emit-header build/$*.h -o build/arm64/lib$*.dylib
+	$(BLOOD) build $* $(BLOOD_FLAGS) --target macos-x64 --emit cdylib --emit-header build/x86_64/$*.h -o build/x86_64/lib$*.dylib
+	cmp build/$*.h build/x86_64/$*.h
+	lipo -create build/arm64/lib$*.dylib build/x86_64/lib$*.dylib -output build/lib$*.dylib
+	codesign --force --sign - build/lib$*.dylib
 	@# Blood preserves timestamps when its output bytes match the cache.
 	touch -c build/lib$*.dylib build/$*.h
 
@@ -32,7 +37,9 @@ $(BIN): Makefile $(BLOOD_SOURCES) Info.plist LICENSE $(NOTICES) build/Pulse.icns
 	cp build/Pulse.icns build/Pulse-heart.png build/Pulse-liquid.png $(APP)/Resources/
 	cp LICENSE $(APP)/Resources/Licenses/
 	cp $(NOTICES) $(APP)/Resources/Licenses/blood/
-	$(BLOOD) build pulse.main $(BLOOD_FLAGS) -o $@
+	$(BLOOD) build pulse.main $(BLOOD_FLAGS) --target macos-arm64 -o build/Pulse-arm64
+	$(BLOOD) build pulse.main $(BLOOD_FLAGS) --target macos-x64 -o build/Pulse-x86_64
+	lipo -create build/Pulse-arm64 build/Pulse-x86_64 -output $@
 	codesign --force --sign - build/Pulse.app
 	codesign --verify --strict build/Pulse.app
 

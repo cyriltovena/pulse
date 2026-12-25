@@ -12,7 +12,7 @@
 
 ## Install
 
-Requires an **Apple silicon Mac (arm64)** with **macOS 15 or later**. The prebuilt app needs no compiler.
+Requires **macOS 15 or later**. The 0.1.1 download and Homebrew package require Apple silicon. [Source builds](#build-and-test) produce a universal app for Intel and Apple silicon.
 
 ### Homebrew
 
@@ -103,14 +103,15 @@ History stays in memory. An inspected view holds its snapshot until you return t
 
 ## Build and test
 
-Use a logged-in Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
+Use a logged-in Apple silicon Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
 
 ```sh
+export BLOOD_TOOLCHAIN=0.0.23
 make test
 make run
 ```
 
-The local app is `build/Pulse.app`. Quit it before you reopen a new build.
+The local app is `build/Pulse.app`. Quit it before you reopen a new build. The tests run on the build Mac. To check a release on Intel, run `Pulse.app/Contents/MacOS/Pulse --sample` from the extracted directory and check the menu bar and chart labels.
 
 - `make test` runs Blood tests, a real sample and native AppKit tests. Tests use loopback sockets and signal only disposable child processes. A test service exercises login settings without registration.
 - `make demo` renders the CPU and traffic examples in `build/demo/`. Only the test executable contains the demonstration data.
