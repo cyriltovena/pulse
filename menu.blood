@@ -38,6 +38,8 @@ pub struct MenuItems {
     pub login: Object
     pub settings: Object
     pub docker: Object
+    pub updates: Object
+    pub disable_updates: Object
 }
 
 priv fn option(menu: Object, target: Object, label: std.ffi.CStr, action: std.ffi.CStr) -> Object needs { AppKit, Menu } {
@@ -53,10 +55,12 @@ priv fn menu(menu: Object, button: Object, target: Object) -> MenuItems needs { 
     let login = option(menu, target, c"Open at Login", c"toggleLogin:")
     let settings = option(menu, target, c"Login Items Settings…", c"openLoginSettings:")
     let docker = option(menu, target, c"Monitor Local Docker", c"toggleDocker:")
-    let _ = option(menu, target, c"Check for Updates…", c"checkForUpdates:")
+    let updates = option(menu, target, c"Check for Updates…", c"checkForUpdates:")
+    let disable_updates = option(menu, target, c"Turn Off Automatic Updates", c"toggleAutoUpdates:")
+    AppKit.hidden(disable_updates, true)
     Menu.add(menu, Menu.separator(Menu.item()))
     let _ = Menu.insert(menu, text(c"Quit Pulse"), AppKit.selector(c"terminate:"), text(c"q"))
-    MenuItems { login, settings, docker }
+    MenuItems { login, settings, docker, updates, disable_updates }
 }
 
 @repr(C) @derive(Copy)

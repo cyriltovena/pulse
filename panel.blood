@@ -63,7 +63,7 @@ priv fn set_dashboard(this: Object, cmd: Selector, view: Object) {
 
 @c_fn("pu_order_out")
 priv fn order_out(this: Object, cmd: Selector, sender: Option<Object>) {
-    provide { Runtime, AppKit, Panel, Menu, View, ReleaseCheck } {
+    provide { Runtime, AppKit, Panel, Menu, View, ReleaseCheck, Application } {
         // AppKit can call orderOut: again through windowDidResignKey:.
         // Both calls must act on the surface that started the dismissal.
         let updating = get(this, c"puUpdates") is .Some

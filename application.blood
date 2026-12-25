@@ -150,7 +150,7 @@ priv fn defaults() -> Object needs { Launcher } { Launcher.preferences(Launcher.
 @c_fn("pu_launch")
 priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
     provide { Runtime, AppKit, Application, Launcher, Paint, Buttons, Heart, Status, Path, Chart, Menu, Table, Control,
-              Timer, Queue, Panel, std.Unsafe } {
+              Timer, Queue, Panel, Updates, ReleaseCheck, transfusion.Native, std.Unsafe } {
         let timeline = Runtime.new(Runtime.named(c"PUTimeline"))
         defer Runtime.release(timeline)
         keep(this, c"timeline", .Some(timeline))
@@ -170,6 +170,7 @@ priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
         storage<AppViews>(this, c"_puAppViews").write(AppViews { timeline, sampler, button, menu: options, panel, dashboard })
         let timer = start_sampling(sampler)
         app_state(this).write(AppState { timer, items, menu_open: false, login_failed: false })
+        start_updates(this)
         let args = Launcher.arguments(Chart.info(Chart.info_class()))
         let pinned = Launcher.contains(args, text(c"--pin"))
         Launcher.pin(dashboard, pinned)
@@ -179,8 +180,8 @@ priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
 
 @c_fn("pu_will_terminate")
 priv fn will_terminate(this: Object, cmd: Selector, note: Option<Object>) {
-    provide { Runtime, Timer, AppKit, ReleaseCheck, std.Unsafe } {
-        if get(this, c"panel") is .Some(panel) && get(panel, c"puUpdates") is .Some(view) { ReleaseCheck.cancel(view) }
+    provide { Runtime, Timer, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
+        stop_updates(this)
         stop_sampling(this)
     }
 }

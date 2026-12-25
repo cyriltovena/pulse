@@ -3,70 +3,10 @@ namespace pulse
 priv const PULSE_REPO: str = "cyriltovena/pulse"
 priv const PULSE_FORMULA: str = "cyriltovena/tap/pulse"
 
-priv extern service ReleaseCheck {
-    @objc("beginUpdateCheck:") fn begin(owner: Object, view: Object) -> bool
-    @c_symbol("pu_begin_update") fn begin_update() -> std.ffi.CFn<fn(Object, Selector, Object) -> bool>
-    @objc("UTF8String") fn utf8(version: Object) -> std.ffi.CStr
-    @objc_class("NSTimer") fn timers() -> Object
-    @objc("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:")
-    fn schedule(cls: Object, interval: f64, target: Object, action: Selector, info: Option<Object>, repeat: bool) -> Object
-    @objc("invalidate") fn invalidate(timer: Object)
-    @objc("cancelUpdateCheck") fn cancel(view: Object)
-    @c_symbol("pu_cancel_updates") fn cancel_updates() -> std.ffi.CFn<fn(Object, Selector) -> ()>
-    @c_symbol("pu_poll_updates") fn poll() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
-}
-
-priv fn update_slot(view: Object) -> std.ffi.MutPtr<transfusion.Session> needs { Runtime, std.Unsafe } {
-    storage<transfusion.Session>(view, c"_puSession")
-}
-
-priv fn update_version(view: Object) -> Option<str> needs { Runtime, AppKit, ReleaseCheck } {
-    let version = get(view, c"puInstalled") ?? return .None
-    (try ReleaseCheck.utf8(version).to_str()).ok()
-}
-
-@c_fn("pu_begin_update")
-priv fn begin_check(this: Object, cmd: Selector, view: Object) -> bool {
-    provide { Runtime, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
-        let version = update_version(view) ?? return false
-        let session = transfusion.Session.check(update_config(version)) ?? return false
-        update_slot(view).write(session)
-        true
-    }
-}
-
-// A live timer means the slot contains an initialized, read-only Session.
-// Invalidate it on every exit. The menu bar has no update timer when idle.
-priv fn end_check(view: Object, timer: Object) needs { Runtime, AppKit, ReleaseCheck } {
-    ReleaseCheck.invalidate(timer)
-    keep(view, c"puCheckTimer", .None)
-}
-
-@c_fn("pu_cancel_updates")
-priv fn cancel_updates(this: Object, cmd: Selector) {
-    provide { Runtime, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
-        let timer = get(this, c"puCheckTimer") ?? return
-        end_check(this, timer)
-        let _ = update_slot(this).read().cancel()
-    }
-}
-
-@c_fn("pu_poll_updates")
-priv fn poll_updates(this: Object, cmd: Selector, timer: Object) {
-    provide { Runtime, AppKit, ReleaseCheck, Updates, NS, Collections, Dashboard, Control, transfusion.Native, std.Unsafe } {
-        let active = get(this, c"puCheckTimer") ?? return
-        if active.raw != timer.raw { return }
-        let snapshot = update_slot(this).read().poll()
-        if snapshot.status is .Checking { return }
-        end_check(this, timer)
-        present_release(this, snapshot)
-    }
-}
-
 priv fn update_config(current: str) -> transfusion.Config {
     transfusion.Config {
         repo: PULSE_REPO, current: current.clone(), formula: PULSE_FORMULA,
-        bundle_id: "dev.cyriltovena.pulse", probe_formula: false
+        bundle_id: "dev.cyriltovena.pulse", probe_formula: true
     }
 }
 
@@ -91,8 +31,8 @@ priv fn check_error(error: transfusion.Error) -> str {
 
 priv fn source_label(source: transfusion.Installation) -> str {
     match source {
-        .Homebrew(.Pinned) => "$PULSE_FORMULA (pinned)"
-        .Homebrew(_) => "Homebrew  ·  $PULSE_FORMULA"
+        .Homebrew(.Pinned) => "Homebrew (pinned)"
+        .Homebrew(_) => "Homebrew"
         .Direct => "Direct download"
         .Unknown => ""
     }
@@ -107,32 +47,42 @@ priv fn release_link(tag: str) -> Option<Object> needs { Runtime, AppKit, NS, Up
     Updates.url(Updates.urls(), release_text(address))
 }
 
-priv fn present_release(view: Object, snapshot: transfusion.Snapshot)
-        needs { Runtime, AppKit, Updates, NS, Collections, Dashboard, Control } {
-    if snapshot.status is .Failed(error) {
-        check_failed(view, release_text(check_error(error)))
+priv fn update_title(snapshot: transfusion.Snapshot, release: transfusion.Release) -> str {
+    match snapshot.status {
+        .Installing => if snapshot.progress is .Some(percent) { "Installing Pulse · $percent%" } else { "Installing Pulse…" }
+        .RestartRequired => "Update ready to restart"
+        .Restarting => "Restarting Pulse…"
+        .Failed(.Relaunch) => "Couldn’t restart Pulse"
+        .Failed(.Signature) => "Couldn’t verify update"
+        .Failed(_) => "Couldn’t install update"
+        _ => if release.available { "Pulse ${release.version} is available" } else { "Pulse is up to date" }
+    }
+}
+
+priv fn present_release(view: Object, snapshot: transfusion.Snapshot, busy: bool, automatic: bool)
+        needs { Runtime, AppKit, Updates, NS, Dashboard, Control, Menu, View } {
+    if snapshot.status is .Checking {
+        show_pending(view, automatic)
         return
     }
-    if !(snapshot.status is .Current || snapshot.status is .Available) {
-        check_failed(view, text(c"Check again to see the latest release."))
+    let display = update_display(snapshot, busy, automatic)
+    if snapshot.status is .Failed(error) && (!install_failed(snapshot.status) || snapshot.release is .None) {
+        show_result(view, text(c"Couldn’t check for updates"), release_text(check_error(error)), .None, display)
         return
     }
     let .Some(release) = snapshot.release else {
-        show_result(view, text(c"No newer stable release"), text(c"No stable release notes are available."), .None, false)
+        show_result(view, text(c"No newer stable release"), text(c"No stable release notes are available."), .None, display)
         return
     }
-    // Even when an install provider is available, this page offers only
-    // a verified release link. Never accept a URL from the release body.
+    // Never use a URL from a release or its notes.
     let .Some(url) = release_link(release.tag) else {
         check_failed(view, text(c"Pulse could not verify the release link."))
         return
     }
-    let title = if release.available {
-        join([text(c"Pulse "), release_text(release.version), text(c" is available")])
-    } else { text(c"Pulse is up to date") }
+    let title = release_text(update_title(snapshot, release))
     keep(view, c"puSource", .Some(release_text(source_label(snapshot.installation))))
     keep(view, c"puTag", .Some(release_text(release.tag)))
-    show_result(view, title, release_text(changelog(release.notes)), .Some(url), false)
+    show_result(view, title, release_text(changelog(release.notes)), .Some(url), display)
 }
 
 test "release notes omit separate Pulse installation recipes" {
@@ -141,13 +91,13 @@ test "release notes omit separate Pulse installation recipes" {
     assert changelog("  ") == "No release notes were provided."
 }
 
-test "manual Pulse checks use the exact repo, bundle and formula without a brew probe" {
+test "Pulse requests verification of the exact repository, bundle and Homebrew formula" {
     let config = update_config("0.1.4")
     assert config.repo == "cyriltovena/pulse" && config.formula == "cyriltovena/tap/pulse"
     assert config.bundle_id == "dev.cyriltovena.pulse" && config.current == "0.1.4"
-    assert !config.probe_formula && !config.install_ui
+    assert config.probe_formula && !config.install_ui
     assert source_label(.Homebrew(.Pinned)).contains("pinned")
-    assert source_label(.Homebrew(.Unavailable)).contains(config.formula)
+    assert source_label(.Homebrew(.Unavailable)) == "Homebrew"
     assert source_label(.Unknown).is_empty()
 }
 

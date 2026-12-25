@@ -1,0 +1,252 @@
+namespace pulse
+
+// The delegate outlives the update view. Only the main thread touches this
+// record. Transfusion owns the operation and its release, including on retry.
+@repr(C) @derive(Copy)
+priv struct UpdateState {
+    updater: transfusion.Updater
+    status: transfusion.Status = .Idle
+    automatic: bool = false
+    background: bool = false
+}
+
+priv extern service ReleaseCheck {
+    @objc("UTF8String") fn utf8(version: Object) -> std.ffi.CStr
+    @objc_class("NSTimer") fn timers() -> Object
+    @objc("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:")
+    fn schedule(cls: Object, interval: f64, target: Object, action: Selector, info: Option<Object>, repeat: bool) -> Object
+    @objc("timeInterval") fn interval(timer: Object) -> f64
+    @objc("invalidate") fn invalidate(timer: Object)
+    @objc("cancelUpdateCheck") fn cancel(owner: Object)
+    @objc("updatePreferences") fn preferences(owner: Object) -> Object
+    @c_symbol("pu_update_preferences") fn defaults() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+    @c_symbol("pu_cancel_updates") fn cancel_updates() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_poll_updates") fn poll() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_toggle_auto_updates") fn toggle() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_apply_update") fn apply() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_should_terminate") fn terminate() -> std.ffi.CFn<fn(Object, Selector, Object) -> u64>
+}
+
+priv fn register_updater(owner: Object) needs { Runtime, AppKit, ReleaseCheck } {
+    add_storage<UpdateState>(owner, c"_puUpdater")
+    method(owner, c"updatePreferences", ReleaseCheck.defaults().raw(), c"@@:")
+    method(owner, c"cancelUpdateCheck", ReleaseCheck.cancel_updates().raw(), c"v@:")
+    method(owner, c"pollUpdates:", ReleaseCheck.poll().raw(), c"v@:@")
+    method(owner, c"toggleAutoUpdates:", ReleaseCheck.toggle().raw(), c"v@:@")
+    method(owner, c"installUpdate:", ReleaseCheck.apply().raw(), c"v@:@")
+    method(owner, c"restartUpdate:", ReleaseCheck.apply().raw(), c"v@:@")
+    method(owner, c"applicationShouldTerminate:", ReleaseCheck.terminate().raw(), c"Q@:@")
+}
+
+@c_fn("pu_update_preferences")
+priv fn update_preferences(this: Object, cmd: Selector) -> Object {
+    provide { Launcher } { defaults() }
+}
+
+priv fn update_slot(owner: Object) -> std.ffi.MutPtr<UpdateState> needs { Runtime, std.Unsafe } {
+    storage<UpdateState>(owner, c"_puUpdater")
+}
+
+priv fn update_version(owner: Object) -> Option<str> needs { Updates, ReleaseCheck } {
+    let version = Updates.version(owner) ?? return .None
+    (try ReleaseCheck.utf8(version).to_str()).ok()
+}
+
+// One short timer for foreground work. Opted-in hosts also give Transfusion
+// a slow idle poll. The library owns the daily schedule and provider checks.
+priv fn watch_updates(owner: Object, seconds: f64) needs { Runtime, AppKit, ReleaseCheck } {
+    if get(owner, c"puCheckTimer") is .Some(timer) {
+        if ReleaseCheck.interval(timer) == seconds { return }
+        ReleaseCheck.invalidate(timer)
+        keep(owner, c"puCheckTimer", .None)
+    }
+    if seconds > 0.0 {
+        let timer = ReleaseCheck.schedule(ReleaseCheck.timers(), seconds, owner, AppKit.selector(c"pollUpdates:"), .None, true)
+        keep(owner, c"puCheckTimer", .Some(timer))
+    }
+}
+
+priv fn set_updater(owner: Object, updater: transfusion.Updater)
+        needs { Runtime, AppKit, Launcher, Updates, ReleaseCheck, std.Unsafe } {
+    let automatic = Launcher.flag(ReleaseCheck.preferences(owner), text(c"AutomaticallyInstallPulseUpdates"))
+    update_slot(owner).write(UpdateState { updater, automatic })
+    AppKit.hidden(app_state(owner).read().items.disable_updates, !automatic)
+    keep(owner, c"puInstalled", Updates.version(owner))
+    if automatic { watch_updates(owner, 1.0) }
+}
+
+priv fn start_updates(owner: Object) needs { Runtime, AppKit, Launcher, Updates, ReleaseCheck, transfusion.Native, std.Unsafe } {
+    let version = update_version(owner) ?? return
+    set_updater(owner, transfusion.Updater.new(update_config(version)))
+}
+
+priv fn stop_updates(owner: Object) needs { Runtime, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
+    watch_updates(owner, 0.0)
+    if get(owner, c"puInstalled") is .Some {
+        let _ = update_slot(owner).read().updater.cancel()
+    }
+}
+
+priv fn update_page(owner: Object) -> Option<Object> needs { Runtime, AppKit, std.Unsafe } {
+    get(app_views(owner).panel, c"puUpdates")
+}
+
+priv fn record_update(owner: Object, state: UpdateState, seconds: f64)
+        needs { Runtime, AppKit, ReleaseCheck, std.Unsafe } {
+    update_slot(owner).write(state)
+    let item = app_state(owner).read().items.updates
+    let title = text(update_menu_title(state.status))
+    if !AppKit.equal(AppKit.read_title(item), title) { AppKit.title(item, title) }
+    watch_updates(owner, seconds)
+}
+
+priv fn next_poll(state: UpdateState, action: transfusion.Action) -> f64 {
+    if state.status is .Checking { return 0.25 }
+    if state.status is .Installing { return 0.5 }
+    if !state.automatic || update_locked(state.status) { return 0.0 }
+    if state.background && action is .Defer { return 5.0 }
+    3600.0
+}
+
+priv fn observe_update(owner: Object, snapshot: transfusion.Snapshot, busy: bool)
+        needs { Runtime, AppKit, ReleaseCheck, Updates, NS, Dashboard, Control, Menu, View, std.Unsafe } {
+    let state = update_slot(owner).read()
+    if snapshot.status is .Checking && !(state.status is .Checking) { state.background = true }
+    if !state.automatic || !(snapshot.status is .Checking || snapshot.action is .Defer) { state.background = false }
+    state.status = snapshot.status
+    record_update(owner, state, next_poll(state, snapshot.action))
+    if update_page(owner) is .Some(view) {
+        present_release(view, snapshot, busy, state.automatic)
+    }
+}
+
+priv fn poll_update(owner: Object, tick: bool)
+        needs { Runtime, AppKit, ReleaseCheck, Updates, NS, Dashboard, Control, Menu, View, transfusion.Native, std.Unsafe } {
+    let state = update_slot(owner).read()
+    let busy = !Updates.may_restart(owner)
+    let snapshot = state.updater.poll(transfusion.Policy { automatic: state.automatic, busy })
+    if tick && state.status is .Checking && snapshot.status is .Checking { return }
+    if tick && state.status is .Installing && snapshot.status is .Installing {
+        if update_page(owner) is .Some(view) && snapshot.release is .Some(release) {
+            set_update_title(view, release_text(update_title(snapshot, release)))
+        }
+        return
+    }
+    observe_update(owner, snapshot, busy)
+}
+
+@c_fn("pu_poll_updates")
+priv fn poll_updates(this: Object, cmd: Selector, timer: Object) {
+    provide { Runtime, AppKit, ReleaseCheck, Updates, NS, Dashboard, Control, Menu, View, transfusion.Native, std.Unsafe } {
+        let active = get(this, c"puCheckTimer") ?? return
+        if active.raw == timer.raw { poll_update(this, true) }
+    }
+}
+
+priv fn begin_check(owner: Object, view: Object, sender: Option<Object>)
+        needs { Runtime, AppKit, ReleaseCheck, Updates, NS, Dashboard, Control, Menu, View, transfusion.Native, std.Unsafe } {
+    let .Some(version) = get(owner, c"puInstalled") else {
+        check_failed(view, text(c"Pulse could not read the installed version."))
+        return
+    }
+    keep(view, c"puInstalled", .Some(version))
+    let state = update_slot(owner).read()
+    let refresh = sender is .Some(button) && get(view, c"puCheck") is .Some(check) && button.raw == check.raw
+    if update_locked(state.status) || (!refresh && (install_failed(state.status) ||
+        (state.background && state.status is .Available))) {
+        poll_update(owner, false)
+        return
+    }
+    if !(state.status is .Checking) {
+        if !state.updater.check() {
+            check_failed(view, text(c"Pulse could not start the check. Try again."))
+            return
+        }
+        state.background = false
+        state.status = .Checking
+        record_update(owner, state, 0.25)
+    }
+    show_pending(view, state.automatic)
+}
+
+@c_fn("pu_cancel_updates")
+priv fn cancel_updates(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
+        if get(this, c"puInstalled") is .None { return }
+        let state = update_slot(this).read()
+        if state.status is .Checking && !state.background && state.updater.cancel() {
+            state.status = .Cancelled
+            record_update(this, state, next_poll(state, .ShowRelease))
+        }
+    }
+}
+
+priv fn active_control(owner: Object, sender: Object, key: std.ffi.CStr) -> bool
+        needs { Runtime, AppKit, View, std.Unsafe } {
+    if app_state(owner).read().timer.raw == 0 || get(owner, c"puInstalled") is .None { return false }
+    let page = update_page(owner) ?? return false
+    get(page, key) is .Some(button) && button.raw == sender.raw && !View.hidden(button)
+}
+
+@c_fn("pu_toggle_auto_updates")
+priv fn toggle_auto_updates(this: Object, cmd: Selector, sender: Object) {
+    provide { Runtime, AppKit, Launcher, ReleaseCheck, Updates, NS, Dashboard, Control, Menu, View,
+              transfusion.Native, std.Unsafe } {
+        let app = app_state(this).read()
+        if app.timer.raw == 0 || get(this, c"puInstalled") is .None { return }
+        let from_menu = sender.raw == app.items.disable_updates.raw
+        if !from_menu && !active_control(this, sender, c"puAutomatic") { return }
+        let state = update_slot(this).read()
+        let enabled = !from_menu && Launcher.state(sender) == 1
+        if enabled == state.automatic { return }
+        if enabled {
+            let busy = !Updates.may_restart(this)
+            let snapshot = state.updater.poll(transfusion.Policy { busy })
+            if !(update_step(snapshot, busy) is .Install) {
+                observe_update(this, snapshot, busy)
+                return
+            }
+        }
+        Launcher.save(ReleaseCheck.preferences(this), enabled, text(c"AutomaticallyInstallPulseUpdates"))
+        AppKit.hidden(app.items.disable_updates, !enabled)
+        state.automatic = enabled
+        update_slot(this).write(state)
+        if !update_locked(state.status) { poll_update(this, false) }
+    }
+}
+
+@c_fn("pu_apply_update")
+priv fn apply_update(this: Object, cmd: Selector, sender: Object) {
+    provide { Runtime, AppKit, Application, Panel, ReleaseCheck, Updates, NS, Dashboard, Control, Menu, View,
+              transfusion.Native, std.Unsafe } {
+        if !active_control(this, sender, c"puAction") { return }
+        let state = update_slot(this).read()
+        let busy = !Updates.may_restart(this)
+        let current = state.updater.poll(transfusion.Policy { automatic: state.automatic, busy })
+        let step = update_step(current, busy)
+        let quit = false
+        if cmd.raw == AppKit.selector(c"installUpdate:").raw && step is .Install {
+            let _ = state.updater.install(!Updates.may_restart(this))
+        } else if cmd.raw == AppKit.selector(c"restartUpdate:").raw && step is .Restart {
+            quit = state.updater.restart(!Updates.may_restart(this))
+        } else {
+            observe_update(this, current, busy)
+            return
+        }
+        poll_update(this, false)
+        // Only a prepared Homebrew helper asks Pulse to exit. Sparkle sends
+        // its own quit event. Neither path bypasses applicationShouldTerminate:.
+        if quit { Panel.quit(app(), .Some(this)) }
+    }
+}
+
+@c_fn("pu_should_terminate")
+priv fn should_terminate(this: Object, cmd: Selector, sender: Object) -> u64 {
+    provide { Runtime, AppKit, Updates, std.Unsafe } {
+        if get(this, c"puInstalled") is .Some {
+            let status = update_slot(this).read().status
+            if (status is .RestartRequired || status is .Restarting) && !Updates.may_restart(this) { return 0 }
+        }
+        1
+    }
+}

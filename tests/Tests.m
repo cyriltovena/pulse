@@ -65,14 +65,14 @@ static void capture(NSView *view, NSString *name);
 static void press(NSWindow *window, unsigned short key);
 #import "Updates.h"
 
-static Pulse *testDelegate(BOOL live) {
+static Pulse *testDelegate(void) {
     PULoginStub *service = [PULoginStub new];
     Class cls = testSubclass(@"Pulse", "PUTestPulse");
     overrideMethod(cls, "loginService", ^PULoginStub *(id self) {
         (void)self;
         return service;
     });
-    installUpdateFixtures(cls, live);
+    installUpdateFixtures(cls);
     objc_registerClassPair(cls);
     return [cls new];
 }
@@ -87,7 +87,8 @@ static void testLogin(Pulse *app) {
     NSMenuItem *settings = [menu itemWithTitle:@"Login Items Settings…"];
     NSMenuItem *docker = [menu itemWithTitle:@"Monitor Local Docker"];
     NSMenuItem *quit = [menu itemWithTitle:@"Quit Pulse"];
-    assert(menu.numberOfItems == 6 && [menu itemAtIndex:4].isSeparatorItem);
+    assert(menu.numberOfItems == 7 && [menu itemAtIndex:5].isSeparatorItem);
+    assert([menu itemWithTitle:@"Turn Off Automatic Updates"].hidden);
     assert(login.target == app && settings.target == app && docker.target == app);
     assert([app respondsToSelector:settings.action] && [app respondsToSelector:docker.action]);
     assert(quit.action == @selector(terminate:) && [quit.keyEquivalent isEqual:@"q"] && !quit.target);
@@ -429,14 +430,14 @@ static PUFrame *frame(double time, double cpu) {
 static void testCancellation(Pulse *app) {
     PUHistory *history = app.dashboard.timeline.live;
     NSUInteger count = history.count;
-    NSView *page = openUpdates(app);
-    NSTimer *timer = updateValue(page, "puCheckTimer");
+    openUpdates(app);
+    NSTimer *timer = updateValue(app, "puCheckTimer");
     assert(timer.valid);
     NSNotification *note = [NSNotification notificationWithName:NSApplicationWillTerminateNotification object:NSApp];
     [app applicationWillTerminate:note];
     [app applicationWillTerminate:note];
     [app checkForUpdates:nil];
-    assert(!timer.valid && !updateValue(page, "puCheckTimer") && !app.canRestartForUpdate);
+    assert(!timer.valid && !updateValue(app, "puCheckTimer") && !app.canRestartForUpdate);
     [app.panel orderOut:nil];
     __weak PUFrame *released;
     @autoreleasepool {
@@ -1562,7 +1563,7 @@ static void testPanel(Pulse *app, BOOL images) {
 }
 
 static void runPanelTests(BOOL images, BOOL updates, BOOL live) {
-    Pulse *app = testDelegate(live);
+    Pulse *app = testDelegate();
     NSApp.delegate = app;
     // Keep the main dispatch queue free for samples and URL session callbacks.
     [NSTimer scheduledTimerWithTimeInterval:images ? 32 : 2 repeats:NO block:^(NSTimer *timer) {

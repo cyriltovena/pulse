@@ -1,14 +1,35 @@
 namespace pulse
 
-// Only the test library calls this export. The installed app always starts
-// Session.check, with no fixture mode, launch flags or environment variables.
+// Exported only by the test library. Each scenario has an isolated owner.
+// A live test supplies a simulated running version and uses the real API.
 @export("pulse_update_fixture")
-pub fn update_fixture(view: Object, status: u64, body: std.ffi.CStr) -> bool {
-    provide { Runtime, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
-        let version = update_version(view) ?? return false
+pub fn update_fixture(owner: Object, http: u64, body: std.ffi.CStr, source: u64, failure: u64, live: bool) -> bool {
+    provide { Runtime, AppKit, Launcher, Updates, ReleaseCheck, transfusion.Native, std.Unsafe } {
+        let version = update_version(owner) ?? return false
+        let config = update_config(version)
+        let installation: transfusion.Installation = match source {
+            0 => .Unknown
+            1 => .Homebrew(.Unavailable)
+            2 => .Homebrew(.Pinned)
+            3 => .Homebrew(.Ready)
+            4 => .Direct
+            _ => return false
+        }
+        let outcome: transfusion.Outcome = match failure {
+            0 => .Success
+            1 => .InstallFailure
+            2 => .SignatureFailure
+            3 => .RestartFailure
+            _ => return false
+        }
         let json = (try body.to_str()).ok() ?? return false
-        let session = transfusion.Session.fixture(update_config(version), status, json) ?? return false
-        update_slot(view).write(session)
+        stop_updates(owner)
+        let updater = if live {
+            transfusion.Updater.new(config)
+        } else {
+            transfusion.Updater.fixture(config, transfusion.Fixture { body: json, http_status: http, installation, outcome })
+        }
+        set_updater(owner, updater)
         true
     }
 }

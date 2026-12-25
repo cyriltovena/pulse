@@ -14,14 +14,24 @@
 
 The universal app runs on Intel and Apple silicon Macs with **macOS 15 or later**.
 
-### Homebrew
+### Homebrew app
+
+Choose one Homebrew install. The cask puts Pulse in Applications. If you already have a different `Pulse.app` there, use the formula below. Homebrew’s unqualified [`pulse` cask](https://formulae.brew.sh/cask/pulse) installs a different product (`com.egoist.pulse`).
+
+```sh
+brew install --cask cyriltovena/tap/cyriltovena-pulse
+```
+
+Open Pulse from Applications. The cask does not add a terminal command. To update manually, quit Pulse and run `brew update` followed by `brew upgrade --cask cyriltovena/tap/cyriltovena-pulse`. To remove it, turn off **Open at Login**, quit Pulse and run `brew uninstall --cask cyriltovena/tap/cyriltovena-pulse`.
+
+### Homebrew command
 
 ```sh
 brew install cyriltovena/tap/pulse
 pulse
 ```
 
-Use the **fully qualified formula**. Homebrew’s [`pulse` cask](https://formulae.brew.sh/cask/pulse) installs a different product (`com.egoist.pulse`) in `/Applications/Pulse.app`. This formula keeps the complete app in its own Homebrew prefix. Its launcher verifies the signature and bundle identifier (`dev.cyriltovena.pulse`) and opens that exact path. It leaves the Applications folder alone.
+The **fully qualified formula** keeps the complete app in its own Homebrew prefix. Its launcher verifies the signature and bundle identifier (`dev.cyriltovena.pulse`) and opens that exact path. It leaves the Applications folder alone.
 
 If another command already uses the name `pulse`, avoid overwriting it. Open this copy directly.
 
@@ -95,9 +105,14 @@ Pulse uses the local Docker Engine API (v1.44) through `/var/run/docker.sock`, `
 
 ## Check for updates
 
-In a source build, open **…** or right-click the menu bar trace. Choose **Check for Updates…**. The panel shows the installed version and the latest stable release notes, including when you already have that version. **View release** opens that exact tag in the [Pulse repository](https://github.com/cyriltovena/pulse/releases).
+In a build with Transfusion, open **…** or right-click the menu bar trace. Choose **Check for Updates…**. Pulse shows the installed version and the latest stable release notes as plain text. **View release** opens that exact tag in the [Pulse repository](https://github.com/cyriltovena/pulse/releases). The published 0.1.4 build predates this feature.
 
-**Back** or **Esc** cancels a pending check and returns to the same sample. The menu bar and live history continue to update. If you leave Pulse to read the release in your browser, reopen the panel to resume your inspection. Pulse never installs an update, runs Homebrew or restarts on its own.
+**Back** or **Esc** cancels a pending manual check and returns to the same sample. The menu bar and live history continue to update. If you leave Pulse to read the release in your browser, reopen the panel to resume your inspection.
+
+- **Install update** appears only for a verified upgrade. Transfusion checks the Homebrew receipt, app, pin and locally available version. Only Homebrew can upgrade its formula or cask. An unknown source, pinned install, stale tap or plain archive keeps the release link.
+- **Install future updates automatically** starts off. Enable it on a verified offer for checks at launch and about once a day while Pulse runs. Pulse waits to start an installation while you inspect a sample, process, CPU, GPU or stop request.
+- Choose **… → Turn Off Automatic Updates** to stop future automatic checks and installations. An installation in progress continues if you turn off automatic updates or return to the monitor.
+- **Restart clears in-memory history.** Finish your inspection first. Choose **… → Update Ready to Restart… → Restart Pulse** when you are ready. Pulse never schedules a restart on its own.
 
 ## Permissions and privacy
 
@@ -107,7 +122,7 @@ A dash means a reading is unavailable. Pulse breaks the trace across missing dat
 
 History stays in memory. An inspected view holds its snapshot until you return to live data or hide the monitor. Closing the update view preserves the snapshot. Quitting discards all history. Pulse uses executable and app metadata for labels. It does not collect process arguments or environments. It discards Docker list payloads after extracting IDs. It retains no network addresses, destinations or packet contents. It sends no telemetry.
 
-Only a manual update check contacts the public GitHub releases API. It sends no history, process names, credentials or installed version. Pulse compares versions locally. The check needs no new macOS permissions.
+Pulse contacts the public GitHub releases API only for a manual check or after you enable automatic updates. It compares versions locally. The request sends no history, process names, credentials or installed version. For a newer release, Transfusion can query the matching local Homebrew installation. An approved upgrade uses that provider's network access.
 
 ## Build and test
 
@@ -121,7 +136,7 @@ make run
 
 The local app is `build/Pulse.app`. Quit it before you reopen a new build. The tests run on the build Mac. To check a release on Intel, run `Pulse.app/Contents/MacOS/Pulse --sample` from the extracted directory and check the menu bar and chart labels.
 
-- `make test` runs Blood tests, a real sample and native AppKit tests. Tests use loopback sockets and signal only disposable child processes. A test service exercises login settings without registration. Update tests use offline Transfusion fixtures.
+- `make test` runs Blood tests, a real sample and native AppKit tests. Tests use loopback sockets and signal only disposable child processes. A test service exercises login settings without registration. Offline Transfusion fixtures simulate provider checks, installation, failures and restart. The tests intercept the quit request and use isolated preferences.
 - `make test-updates` also fetches real Pulse release metadata from GitHub. It exercises the update panel with older and current version inputs and saves the native views in `build/updates/`. It does not install anything.
 - `make demo` renders the CPU and traffic examples in `build/demo/`. Only the test executable contains the demonstration data.
 - `make capture` records native test views in `build/` after about 32 seconds. **These captures contain real process names, IDs and open ports.** Review them before sharing.
@@ -131,7 +146,9 @@ The local app is `build/Pulse.app`. Quit it before you reopen a new build. The t
 
 Pulse's application code is written in Blood. [The entry point](entry.blood) starts AppKit or runs the `--version` and `--sample` commands. [The class registry](runtime.blood) uses the Objective-C runtime to register native views, the panel and the application delegate. Blood calls AppKit with `@objc` and `@objc_super`. AppKit calls back into Blood with `@c_fn`. The panel uses native glass on macOS 26 and later, with a visual effect view on earlier systems.
 
-[The update view](updates.blood) uses a read-only [Transfusion](https://github.com/cyriltovena/transfusion) session. The package's native macOS client uses Objective-C for asynchronous HTTPS and local installation checks. The manifest grants native code access to that pinned dependency. [Pulse](release_check.blood) displays plain text, accepts only the configured repository's canonical release link and stops the timer when the check ends.
+[The update view](updates.blood) shares one [Transfusion](https://github.com/cyriltovena/transfusion) updater across AppKit callbacks. The pinned package uses Objective-C for asynchronous HTTPS, provider verification and installation. [Pulse](updater.blood) owns consent and checks the inspection state again before restart and at the final quit request. With automatic updates off, Pulse has no idle update timer.
+
+The universal Homebrew archive contains no Sparkle framework or installer plug-in. A direct build needs a separate ZIP with the matching signed Sparkle framework, Transfusion plug-in and signed feed. Follow the [Transfusion direct-app instructions](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.6#release-automation-for-direct-apps) in a separate staging directory. Never add those components to the tap archive.
 
 [A serial worker](queue.blood) reads Mach, process, network and IOKit counters about once per second. Each [history frame](frame.blood) keeps its measurements and process identities together. The main thread holds a snapshot when you inspect a spike. Blood uses `std.slice.partition_point` to find nearby samples, `std.slice.sort_by_key` to rank processes and `std.json.Cursor` to read local Docker statistics.
 
