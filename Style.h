@@ -12,7 +12,7 @@ NSFont *PUDigits(CGFloat size, NSFontWeight weight);
 void PUText(NSString *text, NSRect box, NSFont *font, NSColor *color, NSTextAlignment alignment);
 void PUSymbol(NSString *symbol, NSRect box, NSColor *color);
 void PURound(NSRect box, CGFloat radius, NSColor *color);
-NSImage *PUHeartImage(void);
+static inline NSImage *PUHeartImage(void) { return (__bridge NSImage *)pulse_heart_image(); }
 
 @interface PUHeart : NSView
 - (void)beat:(double)strength;

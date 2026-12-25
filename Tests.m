@@ -14,6 +14,11 @@
 #import <sys/wait.h>
 #import <unistd.h>
 
+__attribute__((constructor))
+static void registerClasses(void) {
+    assert(pulse_register());
+}
+
 static PUButton *button(NSView *view, NSString *label);
 
 // Exercise the real menu without registering the test bundle at login.
@@ -1015,6 +1020,24 @@ static void captureWorkload(PUDashboard *view) {
            name.UTF8String, task.usage.pid, PUClock(sample.sample.wall).UTF8String, task.usage.cpu);
 }
 
+static void testHeart(void) {
+    PUHeart *heart = [[NSClassFromString(@"PUHeart") alloc] initWithFrame:NSMakeRect(0, 0, 34, 34)];
+    heart.wantsLayer = YES;
+    [heart updateLayer];
+    assert(heart.wantsUpdateLayer && heart.layer.contents);
+    [heart beat:1];
+    CAKeyframeAnimation *surface = (id)[heart.layer animationForKey:@"contraction"];
+    CAKeyframeAnimation *scale = (id)[heart.layer animationForKey:@"beat"];
+    assert(surface.values.count == 31 && scale.values.count == 31);
+    assert([surface.calculationMode isEqual:kCAAnimationDiscrete]);
+    assert(surface.duration == .72 && scale.duration == surface.duration);
+    assert(surface.values.firstObject == heart.layer.contents && surface.values.lastObject == heart.layer.contents);
+    assert(surface.values[6] != heart.layer.contents && [scale.values[6] doubleValue] == 1.16);
+    [heart beat:0];
+    assert(!heart.layer.animationKeys.count && heart.layer.contents && !blood_last_trap_code());
+    puts("PASS  Native heart layer, keyframe surfaces, scale, duration and zero motion");
+}
+
 static void testPanel(Pulse *app, BOOL images) {
     assert(PUHeartImage());
     PUDashboard *view = app.dashboard;
@@ -1100,7 +1123,9 @@ static void testPanel(Pulse *app, BOOL images) {
     if (images) capture(view, @"ports");
     NSSearchField *search = searchField(view);
     assert([search.placeholderString containsString:@"Port"]);
-    assert(NSMaxX(search.searchButtonBounds) <= NSMinX(search.searchTextBounds));
+    assert(NSMinX(search.searchButtonBounds) == 6 && NSMinX(search.searchTextBounds) == 24);
+    assert(NSMaxX(search.searchTextBounds) + 2 == NSMinX(search.cancelButtonBounds));
+    assert(NSMaxX(search.cancelButtonBounds) + 6 == NSMaxX(search.bounds));
     if (expected.sockets.ports.count) {
         PUPort *sample = expected.sockets.ports.firstObject;
         PUProcess *owner = [expected ownerOfPort:sample];
@@ -1219,6 +1244,7 @@ int main(int argc, char **argv) {
         testTraffic();
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        testHeart();
         testDetailLifetime();
         testContainerOrder();
         testControls();

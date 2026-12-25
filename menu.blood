@@ -1,10 +1,10 @@
 namespace pulse
 
 @repr(C) @derive(Copy)
-priv struct Point { x: f64, y: f64 }
+pub struct Point { x: f64, y: f64 }
 
 @repr(C) @derive(Copy)
-priv struct Size { width: f64, height: f64 }
+pub struct Size { width: f64, height: f64 }
 
 priv extern service Menu {
     @objc_class("NSMenuItem") fn item() -> Object

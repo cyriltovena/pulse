@@ -6,19 +6,6 @@
 #import "Rows.h"
 #import "StopPanel.h"
 
-// Keep a fixed leading inset when AppKit swaps a placeholder for the field
-// editor. Both the search and clear buttons stay inside the compact field.
-@interface PUFilterField : NSSearchField
-@end
-@implementation PUFilterField
-- (NSRect)searchButtonBounds { return NSMakeRect(6, NSMidY(self.bounds) - 7, 14, 14); }
-- (NSRect)cancelButtonBounds { return NSMakeRect(NSMaxX(self.bounds) - 20, NSMidY(self.bounds) - 7, 14, 14); }
-- (NSRect)searchTextBounds {
-    CGFloat left = NSMaxX(self.searchButtonBounds) + 4;
-    return NSMakeRect(left, NSMidY(self.bounds) - 8, NSMinX(self.cancelButtonBounds) - left - 2, 16);
-}
-@end
-
 @interface PUDashboard () <NSSearchFieldDelegate>
 @end
 
@@ -78,7 +65,7 @@ static PUButton *control(pulse_Object *button) {
     self.wantsLayer = YES;
     self.layer.cornerRadius = 22;
     self.layer.masksToBounds = YES;
-    _heart = [[PUHeart alloc] initWithFrame:NSMakeRect(14, 11, 34, 34)];
+    _heart = [[NSClassFromString(@"PUHeart") alloc] initWithFrame:NSMakeRect(14, 11, 34, 34)];
     _heart.wantsLayer = YES;
     [self addSubview:_heart];
     _toolbar = pulse_toolbar(PURef(self), PURef(timeline));
@@ -110,7 +97,7 @@ static PUButton *control(pulse_Object *button) {
     [self addSubview:_detailScroll];
     _list.last_network = PUTrafficApps;
     _shown.state.scope = -1; // No filter group is visible before the first refresh.
-    _search = [[PUFilterField alloc] initWithFrame:NSMakeRect(18, 414, 192, 24)];
+    _search = [[NSClassFromString(@"PUFilterField") alloc] initWithFrame:NSMakeRect(18, 414, 192, 24)];
     _search.controlSize = NSControlSizeSmall;
     _search.textColor = NSColor.whiteColor;
     _search.font = PUFont(12, NSFontWeightRegular);

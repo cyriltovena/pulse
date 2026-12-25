@@ -26,6 +26,7 @@ int main(int argc, char **argv) {
                    PUShare(s.cpu < 0 ? -1 : 100 - s.cpu).UTF8String, ports.UTF8String, frame.traffic.count);
             return s.cpu < 0;
         }
+        if (!pulse_register()) return 1;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         Pulse *app = [Pulse new];

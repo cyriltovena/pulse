@@ -1,0 +1,41 @@
+namespace pulse
+
+// AppKit calls these implementations through the Objective-C runtime. The
+// method encodings below describe the arm64 ABI, including self and _cmd.
+priv extern service Runtime {
+    fn subclass(parent: Object, name: std.ffi.CStr, extra: u64) -> Object = "objc_allocateClassPair"
+    fn method(cls: Object, sel: Selector, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn register(cls: Object) = "objc_registerClassPair"
+    fn associated(owner: Object, key: Selector) -> Option<Object> = "objc_getAssociatedObject"
+    fn associate(owner: Object, key: Selector, value: Option<Object>, policy: u64) = "objc_setAssociatedObject"
+    fn release(object: Object) = "objc_release"
+    @objc_class("NSView") fn view() -> Object
+    @objc("alloc") fn alloc(cls: Object) -> Object
+    @objc("new") fn new(cls: Object) -> Object
+    @c_symbol("pu_true") fn yes() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+}
+
+@c_fn("pu_true")
+pub fn always_yes(this: Object, cmd: Selector) -> bool { true }
+
+priv fn method(cls: Object, name: std.ffi.CStr, implementation: u64, types: std.ffi.CStr) needs { Runtime, AppKit } {
+    let installed = Runtime.method(cls, AppKit.selector(name), implementation, types)
+    assert installed
+}
+
+// Keys are unique Pulse selectors. The owner retains each value until
+// replacement or destruction (OBJC_ASSOCIATION_RETAIN_NONATOMIC).
+priv fn get(owner: Object, key: std.ffi.CStr) -> Option<Object> needs { Runtime, AppKit } {
+    Runtime.associated(owner, AppKit.selector(key))
+}
+
+priv fn keep(owner: Object, key: std.ffi.CStr, value: Option<Object>) needs { Runtime, AppKit } {
+    Runtime.associate(owner, AppKit.selector(key), value, 1)
+}
+
+@export("pulse_register")
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart } {
+    register_search()
+    register_heart()
+    true
+}

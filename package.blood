@@ -34,7 +34,17 @@ Package {
             "bundleID", "agent", "usage", "processMatching:", "ownerOfPort:", "sockets", "ports", "number",
             "udp", "binding", "graphics", "owners", "millisecondsPerSecond", "pid", "start", "docker",
             "rows", "cpu", "memory", "dataWithBytes:length:", "pulse_details",
-            "pulse_meter"
+            "pulse_meter",
+            "NSBundle", "mainBundle", "URLForResource:withExtension:", "dataWithContentsOfURL:",
+            "NSBitmapImageRep", "initWithData:", "pixelsWide", "pixelsHigh", "CGImage",
+            "CGImageCreateWithImageInRect", "CGImageRelease", "NSImage", "initWithCGImage:size:",
+            "drawInRect:", "numberWithDouble:", "CALayer", "layer", "setContents:", "contents",
+            "removeAllAnimations", "CAKeyframeAnimation", "animationWithKeyPath:", "setCalculationMode:",
+            "setValues:", "setDuration:", "addAnimation:forKey:", "kCAAnimationDiscrete", "lround",
+            "pu_backing_layer", "pu_update_heart", "pu_draw_heart", "pu_beat", "pulse_heart_image",
+            "objc_allocateClassPair", "class_addMethod", "objc_registerClassPair",
+            "objc_getAssociatedObject", "objc_setAssociatedObject", "NSView", "new", "pu_true",
+            "pulse_register", "NSSearchField", "pu_search_bounds"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]
