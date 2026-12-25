@@ -680,6 +680,27 @@ static void testTrafficGroups(void) {
     puts("PASS  Network app totals, helper search, ungrouped tools and member processes");
 }
 
+static void testDetailLifetime(void) {
+    PUProcessTable *table = [[PUProcessTable alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
+    // The first refresh can precede both the first sample and the first search.
+    for (PUScope scope = PUDocker; scope < PUScopeCount; scope++) {
+        [table showFrame:nil scope:scope sortBy:PUCPU ascending:NO live:YES animated:NO];
+        assert(!table.numberOfRows && !blood_last_trap_code());
+        [table showFrame:frame(1, 0) scope:scope sortBy:PUCPU ascending:YES live:NO animated:YES];
+        assert(!table.numberOfRows && !blood_last_trap_code());
+    }
+    @autoreleasepool {
+        PUFrame *f = [[PUDemoFrame alloc] initWithSample:(pulse_Sample){.time = 10, .down = 1000, .up = 500}];
+        [table showFrame:f scope:PUTrafficApps sortBy:PUNetwork ascending:NO live:NO animated:NO];
+    }
+    assert(table.numberOfRows == 5);
+    NSView *first = [table viewAtColumn:0 row:0 makeIfNecessary:YES];
+    assert([first.accessibilityLabel isEqual:@"Safari  ·  2 tasks  ·  Down 720 B/s  ·  Up 50 B/s"]);
+    [table showFrame:nil scope:PUTrafficApps sortBy:PUNetwork ascending:NO live:YES animated:YES];
+    assert(!table.numberOfRows && !blood_last_trap_code());
+    puts("PASS  Empty detail lists and ownership across autorelease pools");
+}
+
 static void testContainerOrder(void) {
     // Controlled guest counters. These rows never enter the sampler.
     NSMutableArray *boxes = [NSMutableArray array];
@@ -1198,6 +1219,7 @@ int main(int argc, char **argv) {
         testTraffic();
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        testDetailLifetime();
         testContainerOrder();
         testControls();
         testTrafficGroups();

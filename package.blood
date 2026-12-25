@@ -24,7 +24,17 @@ Package {
             "NSColor", "whiteColor",
             "pulse_select_metric", "pulse_sort", "stringByAppendingString:", "isEqualToString:",
             "placeholderString", "setPlaceholderString:", "pulse_filters", "pulse_refresh_filters",
-            "title"
+            "title",
+            "NSMutableArray", "array", "addObject:", "objectAtIndex:", "count", "NSMutableDictionary",
+            "dictionary", "objectForKey:", "setObject:forKey:", "allValues", "NSData", "NSNumber",
+            "numberWithUnsignedLongLong:", "unsignedLongLongValue", "stringValue", "length",
+            "localizedCaseInsensitiveContainsString:", "containsString:", "hasPrefix:",
+            "substringFromIndex:", "compare:", "lowercaseString", "NSCharacterSet",
+            "whitespaceCharacterSet", "componentsSeparatedByCharactersInSet:", "name", "identifier",
+            "bundleID", "agent", "usage", "processMatching:", "ownerOfPort:", "sockets", "ports", "number",
+            "udp", "binding", "graphics", "owners", "millisecondsPerSecond", "pid", "start", "docker",
+            "rows", "cpu", "memory", "dataWithBytes:length:", "pulse_details",
+            "pulse_meter"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

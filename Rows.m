@@ -1,4 +1,5 @@
 #import "Rows.h"
+#import "AppKitBridge.h"
 #import <QuartzCore/QuartzCore.h>
 
 NSImage *PUAppIcon(NSString *bundle) {
@@ -41,33 +42,6 @@ NSString *PUPortType(PUPort *port) {
     return port.udp ? @"UDP" : @"TCP";
 }
 
-static BOOL matches(PUProcess *p, NSString *filter) {
-    return PUMatchesProcess(p.name, p.agent, p.usage.pid, filter);
-}
-
-static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *terms) {
-    for (NSString *term in terms) {
-        if (!term.length) continue;
-        if ([term hasPrefix:@":"]) {
-            if (![@(port.number).stringValue isEqual:[term substringFromIndex:1]]) return NO;
-        } else if ([term hasPrefix:@"pid:"]) {
-            if (![@(process.usage.pid).stringValue isEqual:[term substringFromIndex:4]]) return NO;
-        } else if (!matches(process, term) && ![@(port.number).stringValue containsString:term] &&
-                   ![PUPortType(port) localizedCaseInsensitiveContainsString:term] &&
-                   ![PUPortScope(port) localizedCaseInsensitiveContainsString:term]) return NO;
-    }
-    return YES;
-}
-
-@interface PUTransfer : NSObject
-@property(nonatomic) PUProcess *process;
-@property(nonatomic) NSUInteger tasks;
-@property(nonatomic) double down, up;
-@property(nonatomic) BOOL matchesFilter;
-@end
-@implementation PUTransfer
-@end
-
 @interface PUStopButton : PUButton
 @property(nonatomic) PUProcess *process;
 @property(nonatomic, weak) PUProcessTable *table;
@@ -92,7 +66,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
 @property(nonatomic) PUContainer *container;
 @property(nonatomic) PUPort *port;
 @property(nonatomic) PUGPUUsage *gpu;
-@property(nonatomic) PUTransfer *transfer;
+@property(nonatomic) pulse_DetailRow detailRow;
 @property(nonatomic) BOOL grouped, upload;
 @property(nonatomic) PUStopButton *stopButton;
 @property(nonatomic) BOOL tree;
@@ -107,7 +81,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
 - (BOOL)accessibilityPerformPress {
     if (!_process) return NO;
     PUProcessTable *table = _stopButton.table;
-    if (_transfer.tasks > 1) table.showMembers(_process);
+    if (_detailRow.tasks > 1) table.showMembers(_process);
     else table.inspect(_process);
     return YES;
 }
@@ -140,7 +114,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
         PUSymbol(p.agent ? @"chevron.left.forwardslash.chevron.right" : @"terminal",
                  NSInsetRect(tile, 4, 4), p.agent ? PUColor(0xff9ca7) : PUColor(0xbdbdca));
     }
-    CGFloat edge = _transfer ? (_live ? 180 : 196) : _live ? 192 : 201;
+    CGFloat edge = _detailRow.tasks ? (_live ? 180 : 196) : _live ? 192 : 201;
     CGFloat width = edge - 35 - indent;
     if (p.agent && !_grouped && (!_tree || p.agent == p.pid)) {
         NSString *tag = p.agent == p.pid ? @"Agent" : [@"via " stringByAppendingString:_process.agent];
@@ -154,7 +128,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
     NSString *name = _grouped ? _process.appName : _container ? _container.name : _process.name ?: _gpu.name;
     PUText(name, NSMakeRect(34 + indent, 0, width, height), PUFont(13, NSFontWeightMedium),
            PUColor(0xeeeef4), NSTextAlignmentLeft);
-    NSString *identifier = _grouped ? [NSString stringWithFormat:@"%lu ›", _transfer.tasks] :
+    NSString *identifier = _grouped ? [NSString stringWithFormat:@"%llu ›", _detailRow.tasks] :
         _container ? [_container.identifier substringToIndex:6] :
         [NSString stringWithFormat:@"%u", _gpu ? _gpu.pid : p.pid];
     PUText(identifier, NSMakeRect(edge, 0, 49, height),
@@ -171,15 +145,15 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
                PUFont(11.5, NSFontWeightMedium), PUColor(0xdadae3), NSTextAlignmentRight);
         return;
     }
-    if (_transfer) {
+    if (_detailRow.tasks) {
         CGFloat right = _live ? 383 : 423;
         CGFloat width = (right - edge - 49) / 2;
         NSRect down = NSMakeRect(right - 2 * width, 0, width - 2, height);
         NSRect up = NSMakeRect(right - width, 0, width, height);
         NSFont *font = PUDigits(11.5, NSFontWeightMedium);
         NSColor *dim = PUColor(0xc8c9d3), *ink = PUAccent(PUNetwork);
-        PUText(PUValue(PUNetwork, _transfer.down), down, font, _upload ? dim : ink, NSTextAlignmentRight);
-        PUText(PUValue(PUNetwork, _transfer.up), up, font, _upload ? ink : dim, NSTextAlignmentRight);
+        PUText(PUValue(PUNetwork, _detailRow.down), down, font, _upload ? dim : ink, NSTextAlignmentRight);
+        PUText(PUValue(PUNetwork, _detailRow.up), up, font, _upload ? ink : dim, NSTextAlignmentRight);
         if (_meterWidth > 0) {
             NSRect meter = NSMakeRect(NSMaxX(_upload ? up : down) - 51, height - 5, _meterWidth, 2.5);
             PURound(meter, 1.25, ink);
@@ -209,12 +183,9 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
 
 @implementation PUProcessTable {
     PUProcessList *_processes;
-    NSArray<PUProcess *> *_portOwners;
-    NSArray<PUContainer *> *_containers;
-    NSArray<PUPort *> *_ports;
-    NSArray<PUGPUUsage *> *_gpuRows;
-    NSDictionary<NSNumber *, PUProcess *> *_gpuOwners;
-    NSArray<PUTransfer *> *_transfers;
+    // A detail row borrows its owner and item for exactly this displayed sample.
+    NSArray *_owners;
+    NSData *_details;
     PUProcess *_pressed;
     NSInteger _pressedRow;
     BOOL _pressedGroup;
@@ -240,12 +211,15 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 
+- (pulse_DetailRow)detailAtRow:(NSInteger)row {
+    if ((NSUInteger)row >= _details.length / sizeof(pulse_DetailRow)) return (pulse_DetailRow){0};
+    return ((const pulse_DetailRow *)_details.bytes)[row];
+}
+
 - (PUProcess *)processAtRow:(NSInteger)row {
     if (row < 0) return nil;
-    if (row < (NSInteger)_transfers.count) return _transfers[row].process;
-    if (row < (NSInteger)_gpuRows.count) return _gpuOwners[@(_gpuRows[row].pid)];
-    if (row < (NSInteger)_portOwners.count) return _portOwners[row];
-    return [_processes processAtRow:row];
+    if (_processes) return [_processes processAtRow:row];
+    return (__bridge PUProcess *)[self detailAtRow:row].owner;
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -253,7 +227,7 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
     // Preserve the pressed identity if the live table reorders before release.
     _pressedRow = [self rowAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
     _pressed = [self processAtRow:_pressedRow];
-    _pressedGroup = _pressed && _transfers && _transfers[_pressedRow].tasks > 1;
+    _pressedGroup = _pressed && [self detailAtRow:_pressedRow].tasks > 1;
 }
 
 - (void)mouseUp:(NSEvent *)event {
@@ -264,125 +238,26 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
     else self.inspect(process);
 }
 
-- (void)showTraffic:(PUFrame *)frame ascending:(BOOL)ascending {
-    NSMutableArray<PUTransfer *> *rows = [NSMutableArray array];
-    NSMutableDictionary<NSString *, PUTransfer *> *groups = [NSMutableDictionary dictionary];
-    PUTrafficSample *traffic = frame.traffic;
-    const pulse_Traffic *rates = traffic.rows;
-    for (NSUInteger i = 0, count = traffic.count; i < count; i++) {
-        pulse_Process owner = {.pid = rates[i].pid, .start = rates[i].start};
-        PUProcess *process = [frame processMatching:owner];
-        if (!process) continue;
-        if (_trafficBundle && ![_trafficBundle isEqual:process.bundleID]) continue;
-        // A shared name (e.g. "node") is not evidence of a shared app.
-        NSString *key = _scope == PUTrafficApps ? process.bundleID : nil;
-        PUTransfer *row = key.length ? groups[key] : nil;
-        if (!row) {
-            row = [PUTransfer new];
-            row.process = process;
-            [rows addObject:row];
-            if (key.length) groups[key] = row;
-        }
-        row.tasks += 1;
-        row.down += rates[i].down;
-        row.up += rates[i].up;
-        // Matching one helper or PID must not lower the displayed app total.
-        row.matchesFilter |= matches(process, self.filter);
-    }
-    if (self.filter.length) [rows filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(PUTransfer *row, NSDictionary *_) {
-        return row.matchesFilter;
-    }]];
-    BOOL upload = self.sortUpload;
-    _transfers = [rows sortedArrayUsingComparator:^NSComparisonResult(PUTransfer *a, PUTransfer *b) {
-        double x = upload ? a.up : a.down, y = upload ? b.up : b.down;
-        if (x == y) { x = upload ? a.down : a.up; y = upload ? b.down : b.up; }
-        if (x == y) return [@(a.process.usage.pid) compare:@(b.process.usage.pid)];
-        return (ascending ? x < y : x > y) ? NSOrderedAscending : NSOrderedDescending;
-    }];
-    for (PUTransfer *row in rows) _maximum = MAX(_maximum, upload ? row.up : row.down);
-}
-
-- (void)showGPU:(PUFrame *)frame ascending:(BOOL)ascending {
-    NSMutableDictionary<NSNumber *, PUProcess *> *owners = [NSMutableDictionary dictionary];
-    NSMutableArray *rows = [NSMutableArray array];
-    for (PUGPUUsage *usage in frame.graphics.owners.allValues) {
-        if (_scope == PUGPUActive && usage.millisecondsPerSecond <= 0) continue;
-        pulse_Process identity = {.pid = usage.pid, .start = usage.start};
-        PUProcess *process = identity.start ? [frame processMatching:identity] : nil;
-        if (_scope == PUGPUAgents && !process.agent) continue;
-        if (process) {
-            if (!matches(process, self.filter)) continue;
-            owners[@(usage.pid)] = process;
-        } else if (self.filter.length && ![usage.name localizedCaseInsensitiveContainsString:self.filter] &&
-                   ![@(usage.pid).stringValue containsString:self.filter]) continue;
-        [rows addObject:usage];
-    }
-    BOOL cpu = _sort == PUCPU;
-    double (^value)(PUGPUUsage *) = ^double(PUGPUUsage *usage) {
-        if (!cpu) return usage.millisecondsPerSecond;
-        PUProcess *owner = owners[@(usage.pid)];
-        return owner ? owner.usage.cpu : -1;
-    };
-    _gpuOwners = owners;
-    _gpuRows = [rows sortedArrayUsingComparator:^NSComparisonResult(PUGPUUsage *a, PUGPUUsage *b) {
-        double x = value(a), y = value(b);
-        if (x == y) return [@(a.pid) compare:@(b.pid)];
-        if (x < 0 || y < 0) return x < 0 ? NSOrderedDescending : NSOrderedAscending;
-        return (ascending ? x < y : x > y) ? NSOrderedAscending : NSOrderedDescending;
-    }];
-    for (PUGPUUsage *usage in _gpuRows) _maximum = MAX(_maximum, value(usage));
-}
-
 - (void)showFrame:(PUFrame *)frame scope:(PUScope)scope sortBy:(PUMetric)metric
         ascending:(BOOL)ascending live:(BOOL)live animated:(BOOL)animated {
     _scope = scope;
     _sort = metric;
     BOOL memory = metric == PUMemory;
     _live = live;
-    _gpuRows = nil;
-    _transfers = nil;
-    _gpuOwners = nil;
-    _ports = nil;
-    _containers = nil;
-    _processes = nil;
-    _portOwners = nil;
-    _maximum = 0;
     NSString *filter = self.filter;
-    if (PUIsTrafficScope(scope)) {
-        [self showTraffic:frame ascending:ascending];
-    } else if (PUIsGPUScope(scope)) {
-        [self showGPU:frame ascending:ascending];
-    } else if (PUIsPortScope(scope)) {
-        NSArray *sorted = [frame.sockets.ports sortedArrayUsingComparator:^NSComparisonResult(PUPort *a, PUPort *b) {
-            if (a.number == b.number) return NSOrderedSame;
-            return (ascending ? a.number < b.number : a.number > b.number) ? NSOrderedAscending : NSOrderedDescending;
-        }];
-        NSMutableArray *owners = [NSMutableArray array], *ports = [NSMutableArray array];
-        NSArray *terms = [filter.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        for (PUPort *port in sorted) {
-            if ((scope == PUTCP && port.udp) || (scope == PUUDP && !port.udp)) continue;
-            PUProcess *owner = [frame ownerOfPort:port];
-            if (!owner) continue;
-            if (!matchesPort(owner, port, terms)) continue;
-            [ports addObject:port];
-            [owners addObject:owner];
-        }
-        _ports = ports;
-        _portOwners = owners;
-    } else if (scope == PUDocker) {
-        NSArray *boxes = frame.docker.rows;
-        if (filter.length) boxes = [boxes filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(PUContainer *box, NSDictionary *_) {
-            return [box.name localizedCaseInsensitiveContainsString:filter] ||
-                   [box.identifier localizedCaseInsensitiveContainsString:filter];
-        }]];
-        _containers = [boxes sortedArrayUsingComparator:^NSComparisonResult(PUContainer *a, PUContainer *b) {
-            double left = memory ? a.memory : a.cpu, right = memory ? b.memory : b.cpu;
-            if (left == right) return [a.name compare:b.name];
-            if (left < 0 || right < 0) return left < 0 ? NSOrderedDescending : NSOrderedAscending;
-            return (ascending ? left < right : left > right) ? NSOrderedAscending : NSOrderedDescending;
-        }];
-        for (PUContainer *box in _containers) _maximum = MAX(_maximum, memory ? box.memory : box.cpu);
+    if (scope >= PUDocker) {
+        _processes = nil;
+        PUTrafficSample *rates = PUIsTrafficScope(scope) ? frame.traffic : nil;
+        pulse_ListOrder order = {.metric = metric, .ascending = ascending};
+        pulse_DetailList list = pulse_details(PURef(frame), scope, &order, self.sortUpload,
+            PURef(filter), PURef(self.trafficBundle), rates.rows, rates.count);
+        PUCheckAppKit();
+        _owners = (__bridge NSArray *)list.owners;
+        _details = (__bridge NSData *)list.data;
+        _maximum = list.maximum;
     } else {
+        _owners = nil;
+        _details = nil;
         pulse_Order order = {.scope = scope, .memory = memory, .ascending = ascending};
         _processes = [[PUProcessList alloc] initWithFrame:frame order:order filter:filter];
         _maximum = _processes.maximum;
@@ -401,16 +276,13 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
-    if (PUIsTrafficScope(_scope)) return _transfers.count;
-    if (PUIsGPUScope(_scope)) return _gpuRows.count;
-    if (PUIsPortScope(_scope)) return _ports.count;
-    return _scope == PUDocker ? _containers.count : _processes.count;
+    return _processes ? _processes.count : _details.length / sizeof(pulse_DetailRow);
 }
 - (void)configureCell:(PUProcessCell *)cell row:(NSInteger)row animated:(BOOL)animated {
-    PUProcess *process = [self processAtRow:row];
-    PUContainer *box = _scope == PUDocker ? _containers[row] : nil;
-    PUGPUUsage *gpu = PUIsGPUScope(_scope) ? _gpuRows[row] : nil;
-    PUTransfer *transfer = PUIsTrafficScope(_scope) ? _transfers[row] : nil;
+    pulse_DetailRow detail = [self detailAtRow:row];
+    PUProcess *process = _processes ? [_processes processAtRow:row] : (__bridge PUProcess *)detail.owner;
+    PUContainer *box = _scope == PUDocker ? (__bridge PUContainer *)detail.item : nil;
+    PUGPUUsage *gpu = PUIsGPUScope(_scope) ? (__bridge PUGPUUsage *)detail.item : nil;
     BOOL changed = box ? ![cell.container.identifier isEqual:box.identifier] :
         gpu.pid != cell.gpu.pid || process.usage.start != cell.process.usage.start || process.usage.pid != cell.process.usage.pid;
     CGFloat oldMeter = cell.meterWidth;
@@ -418,29 +290,27 @@ static BOOL matchesPort(PUProcess *process, PUPort *port, NSArray<NSString *> *t
     cell.process = process;
     cell.container = box;
     cell.gpu = gpu;
-    cell.transfer = transfer;
+    cell.detailRow = detail;
     cell.grouped = _scope == PUTrafficApps;
     cell.upload = _sortUpload;
-    cell.port = PUIsPortScope(_scope) ? _ports[row] : nil;
+    cell.port = PUIsPortScope(_scope) ? (__bridge PUPort *)detail.item : nil;
     cell.tree = _scope == PUTree;
     cell.depth = [_processes depthAtRow:row];
     cell.sort = _sort;
     cell.live = _live && !box && !cell.grouped;
-    double value = transfer ? (_sortUpload ? transfer.up : transfer.down) :
-        _sort == PUGPU ? gpu.millisecondsPerSecond : _sort == PUMemory ?
-        (box ? box.memory : process.usage.memory) : box ? box.cpu : process ? process.usage.cpu : -1;
-    cell.meterWidth = _maximum > 0 && value >= 0 ? round(102 * MIN(1, value / _maximum)) / 2 : -1;
+    if (_processes) detail.level = _sort == PUMemory ? process.usage.memory : process.usage.cpu;
+    cell.meterWidth = pulse_meter(&detail, _maximum);
     cell.stopButton.hidden = !cell.live || process.usage.pid <= 1 || process.usage.pid == (uint32_t)getpid();
     cell.stopButton.process = cell.stopButton.hidden ? nil : process;
     if (!cell.stopButton.hidden) {
         NSString *title = [NSString stringWithFormat:@"Stop %@ (PID %u)", process.name, process.usage.pid];
         cell.stopButton.accessibilityLabel = title;
     }
-    if (transfer) {
-        NSString *owner = cell.grouped ? [NSString stringWithFormat:@"%lu %@", transfer.tasks, transfer.tasks == 1 ? @"task" : @"tasks"] :
+    if (detail.tasks) {
+        NSString *owner = cell.grouped ? [NSString stringWithFormat:@"%llu %@", detail.tasks, detail.tasks == 1 ? @"task" : @"tasks"] :
             [NSString stringWithFormat:@"PID %u", process.usage.pid];
         cell.accessibilityLabel = [NSString stringWithFormat:@"%@  ·  %@  ·  Down %@  ·  Up %@",
-            cell.grouped ? process.appName : process.name, owner, PUValue(PUNetwork, transfer.down), PUValue(PUNetwork, transfer.up)];
+            cell.grouped ? process.appName : process.name, owner, PUValue(PUNetwork, detail.down), PUValue(PUNetwork, detail.up)];
     } else if (gpu) {
         NSString *cpu = process ? PUShare(process.usage.cpu) : @"unavailable";
         cell.accessibilityLabel = [NSString stringWithFormat:@"%@  ·  PID %u  ·  CPU %@  ·  GPU time %@%@",

@@ -1,0 +1,34 @@
+namespace pulse
+
+priv extern service NS {
+    @objc_class("NSMutableArray") fn arrays() -> Object
+    @objc("array") fn array(cls: Object) -> Object
+    @objc("addObject:") fn add(array: Object, value: Object)
+    @objc("objectAtIndex:") fn at(array: Object, index: u64) -> Object
+    @objc("count") fn count(collection: Object) -> u64
+    @objc_class("NSMutableDictionary") fn dictionaries() -> Object
+    @objc("dictionary") fn dictionary(cls: Object) -> Object
+    @objc("objectForKey:") fn get(dict: Object, key: Object) -> Option<Object>
+    @objc("setObject:forKey:") fn put(dict: Object, value: Object, key: Object)
+    @objc("allValues") fn values(dict: Object) -> Object
+    @objc_class("NSData") fn data() -> Object
+    @objc_class("NSNumber") fn numbers() -> Object
+    @objc("numberWithUnsignedLongLong:") fn number(cls: Object, n: u64) -> Object
+    @objc("unsignedLongLongValue") fn unsigned(number: Object) -> u64
+    @objc("stringValue") fn string_value(number: Object) -> Object
+    @objc("length") fn length(obj: Object) -> u64
+    @objc("localizedCaseInsensitiveContainsString:") fn matches(string: Object, term: Object) -> bool
+    @objc("containsString:") fn contains(string: Object, term: Object) -> bool
+    @objc("hasPrefix:") fn prefix(string: Object, start: Object) -> bool
+    @objc("substringFromIndex:") fn from(string: Object, start: u64) -> Object
+    @objc("compare:") fn compare(string: Object, other: Object) -> i64
+    @objc("lowercaseString") fn lower(string: Object) -> Object
+    @objc_class("NSCharacterSet") fn charsets() -> Object
+    @objc("whitespaceCharacterSet") fn whitespace(cls: Object) -> Object
+    @objc("componentsSeparatedByCharactersInSet:") fn split(string: Object, set: Object) -> Object
+}
+
+priv fn number(value: u64) -> Object needs { NS } { NS.number(NS.numbers(), value) }
+priv fn decimal(value: u64) -> Object needs { NS } { NS.string_value(number(value)) }
+priv fn array() -> Object needs { NS } { NS.array(NS.arrays()) }
+priv fn dictionary() -> Object needs { NS } { NS.dictionary(NS.dictionaries()) }
