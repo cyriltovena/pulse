@@ -181,7 +181,7 @@ static void testPorts(void) {
     uint16_t tcp, udp;
     int server = localSocket(SOCK_STREAM, &tcp);
     int packet = localSocket(SOCK_DGRAM, &udp);
-    PUSampler *sampler = [PUSampler new];
+    PUSampler *sampler = [NSClassFromString(@"PUSampler") new];
     PUFrame *before = [sampler read];
     NSData *original = [before processData];
     assert(ownsPort(before, tcp, NO) && ownsPort(before, udp, YES));
@@ -285,6 +285,28 @@ static void testTraffic(void) {
     assert(![sample ratesFor:target].pid);
     printf("PASS  Loopback process measured %.0f B/s down, %.0f B/s up, excluded PID reuse\n",
            rates.down, rates.up);
+}
+
+static void testSystemLayouts(void) {
+    vm_statistics64_data_t native = {.wire_count = 982, .internal_page_count = 521, .compressor_page_count = 154,
+                                     .purgeable_count = 100, .external_page_count = 1037};
+    pulse_VMStatistics vm;
+    memcpy(&vm, &native, sizeof vm);
+    assert(pulse_memory_used(&vm, 16384) == (982 + 521 + 154 - 100) * 16384.);
+    vm.purgeable = 100000;
+    assert(pulse_memory_used(&vm, 16384) == -1);
+    struct ifmibdata link = {.ifmd_name = "en12", .ifmd_flags = IFF_UP | IFF_RUNNING};
+    link.ifmd_data.ifi_ibytes = UINT64_C(0x0123456789abcdef);
+    link.ifmd_data.ifi_obytes = UINT64_C(0xabcdef0123456789);
+    pulse_Interface en;
+    memcpy(&en, &link, sizeof en);
+    assert(pulse_link_counter(&en, false) == link.ifmd_data.ifi_ibytes);
+    assert(pulse_link_counter(&en, true) == link.ifmd_data.ifi_obytes);
+    en.flags = IFF_UP;
+    assert(!pulse_link_counter(&en, false));
+    en.flags = IFF_UP | IFF_RUNNING;
+    en.name[0] = 'u';
+    assert(!pulse_link_counter(&en, false));
 }
 
 static void testTargetIdentity(void) {
@@ -1305,6 +1327,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         BOOL images = argc > 1 && !strcmp(argv[1], "--capture");
+        testSystemLayouts();
         testTargetIdentity();
         testProcessList();
         testTimeline();

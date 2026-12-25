@@ -1,6 +1,7 @@
 namespace pulse
 
 priv extern service NS {
+    @objc("initWithBytes:length:encoding:") fn decode(obj: Object, @ptr bytes: [u8], length: u64, encoding: u64) -> Option<Object>
     @objc_class("NSMutableArray") fn arrays() -> Object
     @objc("array") fn array(cls: Object) -> Object
     @objc("addObject:") fn add(array: Object, value: Object)
@@ -53,4 +54,15 @@ priv fn attributes(keys: [Object], values: [Object]) -> Object needs { Collectio
 
 priv fn join(parts: [Object]) -> Object needs { AppKit, Collections } {
     Collections.join(objects(parts), text(c""))
+}
+
+priv fn utf8_string(bytes: [u8]) -> Option<Object> needs { Runtime, AppKit, NS } {
+    let value = NS.decode(Runtime.alloc(AppKit.string()), bytes, bytes.len(), 4) ?? return .None
+    .Some(Runtime.autorelease(value))
+}
+
+priv fn terminated_string(bytes: [u8]) -> Option<Object> needs { Runtime, AppKit, NS } {
+    let n: u64 = 0
+    while n < bytes.len() && bytes[n] != 0 { n += 1 }
+    utf8_string(bytes[0..n])
 }

@@ -110,7 +110,16 @@ Package {
             "pulse_target_matches",
             "clock_gettime_nsec_np", "proc_pidfdinfo", "NSMutableIndexSet", "indexSet", "addIndex:",
             "containsIndex:", "pu_init_ports", "pu_checked", "pu_checked_owner", "pu_port_owner",
-            "pu_port_number", "pu_port_udp", "pu_port_binding", "pulse_bound_port"
+            "pu_port_number", "pu_port_udp", "pu_port_binding", "pulse_bound_port",
+            "mach_host_self", "host_processor_info", "vm_deallocate", "host_statistics64",
+            "vm_kernel_page_size", "mach_timebase_info", "mach_continuous_time", "mach_absolute_time",
+            "pulse_memory_used",
+            "initWithBytes:length:encoding:", "sysctl", "allKeys", "pulse_link_counter",
+            "objc_autorelease",
+            "date", "timeIntervalSince1970", "startIfNeeded", "readWithInterval:", "busiest",
+            "initWithSample:", "setGraphics:", "setCoreData:",
+            "readProcessesAfter:elapsed:traffic:seconds:", "setMonitoringDocker:", "readAt:", "setDocker:",
+            "pu_monitor_docker", "pu_set_monitor_docker", "pu_read_sample"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

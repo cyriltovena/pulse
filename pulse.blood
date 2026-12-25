@@ -27,6 +27,10 @@ priv fn cpu_share(user: u64, system: u64, idle: u64) -> CPU {
 // Sum tick deltas before division: each core need not have the same total.
 @export("pulse_update")
 pub fn update(prev: [u32], now: [u32], mut out: [CPU]) -> f64 {
+    update_ticks(prev, now, mut out)
+}
+
+priv fn update_ticks(prev: [u32], now: [u32], mut out: [CPU]) -> f64 {
     let count = now.len() / 4
     if count == 0 || count * 4 != now.len() || prev.len() != now.len() || out.len() <= count {
         return -1.0
@@ -50,6 +54,10 @@ pub fn update(prev: [u32], now: [u32], mut out: [CPU]) -> f64 {
 
 @export("pulse_rate")
 pub fn rate(prev: u64, now: u64, seconds: f64) -> f64 {
+    counter_rate(prev, now, seconds)
+}
+
+priv fn counter_rate(prev: u64, now: u64, seconds: f64) -> f64 {
     if now < prev || seconds <= 0.0 { return -1.0 }
     (now - prev).to_f64() / seconds
 }

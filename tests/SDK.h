@@ -46,3 +46,22 @@ _Static_assert(CLOCK_UPTIME_RAW == 8 && PROC_PIDLISTFDS == 1 && PROX_FDTYPE_SOCK
                PROC_PIDFDSOCKETINFO == 3, "Descriptor query");
 _Static_assert(AF_INET == 2 && AF_INET6 == 30 && IPPROTO_UDP == 17 && SOCKINFO_IN == 1 &&
                SOCKINFO_TCP == 2 && TSI_S_LISTEN == 1, "Socket protocol");
+
+#import <net/if.h>
+#import <net/if_mib.h>
+#import <sys/sysctl.h>
+CHECK_LAYOUT(pulse_VMStatistics, vm_statistics64_data_t);
+CHECK_FIELD(pulse_VMStatistics, wired, vm_statistics64_data_t, wire_count);
+CHECK_FIELD(pulse_VMStatistics, purgeable, vm_statistics64_data_t, purgeable_count);
+CHECK_FIELD(pulse_VMStatistics, compressed, vm_statistics64_data_t, compressor_page_count);
+CHECK_FIELD(pulse_VMStatistics, internal, vm_statistics64_data_t, internal_page_count);
+CHECK_LAYOUT(pulse_Interface, struct ifmibdata);
+CHECK_FIELD(pulse_Interface, name, struct ifmibdata, ifmd_name);
+CHECK_FIELD(pulse_Interface, flags, struct ifmibdata, ifmd_flags);
+CHECK_FIELD(pulse_Interface, incoming, struct ifmibdata, ifmd_data.ifi_ibytes);
+CHECK_FIELD(pulse_Interface, outgoing, struct ifmibdata, ifmd_data.ifi_obytes);
+_Static_assert(PROCESSOR_CPU_LOAD_INFO == 2 && CPU_STATE_MAX == 4 && CPU_STATE_USER == 0 &&
+               CPU_STATE_SYSTEM == 1 && CPU_STATE_IDLE == 2 && CPU_STATE_NICE == 3, "Darwin tick order");
+_Static_assert(HOST_VM_INFO64 == 4 && HOST_VM_INFO64_COUNT == 104, "Memory statistics");
+_Static_assert(CTL_NET == 4 && PF_LINK == 18 && NETLINK_GENERIC == 0 && IFMIB_IFALLDATA == 3 &&
+               IFDATA_GENERAL == 1 && (IFF_UP | IFF_RUNNING) == 0x41, "Network interface query");

@@ -1,0 +1,107 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct SampleClock { time: f64, ticks: u64 }
+
+priv extern service Sampler {
+    @objc("date") fn date(cls: Object) -> Object
+    @objc("timeIntervalSince1970") fn wall(date: Object) -> f64
+    @objc("startIfNeeded") fn start(reader: Object)
+    @objc("readWithInterval:") fn graphics(reader: Object, seconds: f64) -> Option<Object>
+    @objc("busiest") fn busiest(graphics: Object) -> f64
+    @objc("initWithSample:") fn frame(obj: Object, move sample: Sample) -> Object
+    @objc("setGraphics:") fn set_graphics(frame: Object, graphics: Option<Object>)
+    @objc("setCoreData:") fn set_cores(frame: Object, cores: Option<Object>)
+    @objc("readProcessesAfter:elapsed:traffic:seconds:")
+    fn processes(frame: Object, previous: Option<Object>, ticks: u64, traffic: Object, seconds: f64)
+    @objc("setMonitoringDocker:") fn monitoring(frame: Object, enabled: bool)
+    @objc("readAt:") fn containers(reader: Object, time: f64) -> Option<Object>
+    @objc("setDocker:") fn set_docker(frame: Object, docker: Option<Object>)
+    @c_symbol("pu_monitor_docker") fn monitor_docker() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_set_monitor_docker") fn set_monitor_docker() -> std.ffi.CFn<fn(Object, Selector, bool) -> ()>
+    @c_symbol("pu_read_sample") fn read_sample() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+}
+
+priv fn register_sampler() needs { Runtime, AppKit, Sampler } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUSampler", 0)
+    add_storage<SampleClock>(cls, c"_puClock")
+    method(cls, c"monitorDocker", Sampler.monitor_docker().raw(), c"B@:")
+    method(cls, c"setMonitorDocker:", Sampler.set_monitor_docker().raw(), c"v@:B")
+    method(cls, c"read", Sampler.read_sample().raw(), c"@@:")
+    Runtime.register(cls)
+}
+
+// The menu writes this flag on the main thread. The sampler reads it on
+// its serial queue. Only the flag needs OBJC_ASSOCIATION_RETAIN (atomic).
+priv fn docker_enabled(sampler: Object) -> bool needs { Runtime, AppKit } {
+    get(sampler, c"puMonitorDocker") is .Some
+}
+
+@c_fn("pu_monitor_docker")
+pub fn monitor_docker(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, AppKit } { docker_enabled(this) }
+}
+
+@c_fn("pu_set_monitor_docker")
+pub fn set_monitor_docker(this: Object, cmd: Selector, value: bool) {
+    provide { Runtime, AppKit, NS } {
+        let marker: Option<Object> = if value { .Some(number(1)) } else { .None }
+        Runtime.associate(this, AppKit.selector(c"puMonitorDocker"), marker, 0x301)
+    }
+}
+
+priv fn reader(sampler: Object, name: std.ffi.CStr) -> Object needs { Runtime, AppKit } {
+    if get(sampler, name) is .Some(existing) { return existing }
+    let instance = Runtime.new(Runtime.named(name))
+    keep(sampler, name, .Some(instance))
+    Runtime.release(instance)
+    instance
+}
+
+priv fn read_frame(sampler: Object) -> Object
+        needs { Runtime, AppKit, NS, Collections, Format, Darwin, Mach, Network, Sampler, std.Unsafe } {
+    let clock = storage<SampleClock>(sampler, c"_puClock")
+    let prior = clock.read()
+    let time = continuous_time()
+    let ticks = Mach.absolute()
+    let interval = time - prior.time
+    let continuous = prior.ticks != 0 && interval > 0.0 && interval <= GAP_SECONDS
+    let seconds = if continuous { interval } else { 0.0 }
+    if !continuous { keep(sampler, c"PUTrafficReader", .None) }
+    let traffic = reader(sampler, c"PUTrafficReader")
+    Sampler.start(traffic)
+    let wall = Sampler.wall(Sampler.date(Format.dates()))
+    let host = Mach.host()
+    let sample = Sample { time, wall, cpu: -1.0, memory: read_memory(host), gpu: -1.0, down: -1.0, up: -1.0 }
+    let next = cpu_ticks(host)
+    let _ = Darwin.drop_port(Darwin.task().read(), host)
+    let loads: Option<Object> = if continuous { cpu_loads(get(sampler, c"puTicks"), next, mut sample) } else { .None }
+    keep(sampler, c"puTicks", next)
+    let links = read_links()
+    if continuous { network_rates(get(sampler, c"puLinks"), links, seconds, mut sample) }
+    keep(sampler, c"puLinks", links)
+    let graphics = Sampler.graphics(reader(sampler, c"PUGPUReader"), seconds)
+    if graphics is .Some(gpu) { sample.gpu = Sampler.busiest(gpu) }
+    let frame = Sampler.frame(Runtime.alloc(Runtime.named(c"PUFrame")), sample)
+    Sampler.set_graphics(frame, graphics)
+    Sampler.set_cores(frame, loads)
+    let elapsed = if continuous { ticks - prior.ticks } else { 0 }
+    Sampler.processes(frame, get(sampler, c"puLastFrame"), elapsed, traffic, seconds)
+    keep(sampler, c"puLastFrame", .Some(frame))
+    let enabled = docker_enabled(sampler)
+    Sampler.monitoring(frame, enabled)
+    if enabled {
+        Sampler.set_docker(frame, Sampler.containers(reader(sampler, c"PUDockerReader"), time))
+    } else {
+        keep(sampler, c"PUDockerReader", .None)
+    }
+    clock.write(SampleClock { time, ticks })
+    Runtime.autorelease(frame)
+}
+
+@c_fn("pu_read_sample")
+pub fn read_sample(this: Object, cmd: Selector) -> Object {
+    provide { Runtime, AppKit, NS, Collections, Format, Darwin, Mach, Network, Sampler, std.Unsafe } {
+        read_frame(this)
+    }
+}

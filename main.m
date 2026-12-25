@@ -11,7 +11,7 @@ int main(int argc, char **argv) {
         }
         if (!pulse_register()) return 1;
         if (argc == 2 && !strcmp(argv[1], "--sample")) {
-            PUSampler *sampler = [PUSampler new];
+            PUSampler *sampler = [NSClassFromString(@"PUSampler") new];
             [sampler read];
             [NSThread sleepForTimeInterval:1];
             PUFrame *frame = [sampler read];

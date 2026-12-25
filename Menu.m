@@ -161,7 +161,7 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     _timeline = [PUTimeline new];
-    _sampler = [PUSampler new];
+    _sampler = [NSClassFromString(@"PUSampler") new];
     _sampler.monitorDocker = [NSUserDefaults.standardUserDefaults boolForKey:@"MonitorLocalDocker"];
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:94];
     _item.button.imagePosition = NSImageLeft;

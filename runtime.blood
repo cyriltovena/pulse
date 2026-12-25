@@ -16,6 +16,7 @@ priv extern service Runtime {
     fn associated(owner: Object, key: Selector) -> Option<Object> = "objc_getAssociatedObject"
     fn associate(owner: Object, key: Selector, value: Option<Object>, policy: u64) = "objc_setAssociatedObject"
     fn release(object: Object) = "objc_release"
+    fn autorelease(object: Object) -> Object = "objc_autorelease"
     @objc_class("NSView") fn view() -> Object
     @objc("alloc") fn alloc(cls: Object) -> Object
     @objc("new") fn new(cls: Object) -> Object
@@ -74,7 +75,7 @@ priv fn storage<T>(this: Object, name: std.ffi.CStr) -> std.ffi.MutPtr<T> needs 
 }
 
 @export("pulse_register")
-pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets } {
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler } {
     register_search()
     register_heart()
     register_buttons()
@@ -83,5 +84,6 @@ pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Button
     register_devices()
     register_target()
     register_ports()
+    register_sampler()
     true
 }
