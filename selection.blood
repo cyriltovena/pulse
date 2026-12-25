@@ -1,0 +1,240 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct Selection {
+    window: Window
+    history: Object
+    metric: u32
+    held: bool
+}
+
+priv extern service Timeline {
+    @c_symbol("pu_init_timeline") fn init_timeline() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_history") fn history() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+    @c_symbol("pu_selected_frame") fn selected_frame() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_inspecting") fn inspecting() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_locked") fn locked() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_cursor_index") fn cursor_index() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_peak") fn peak() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_metric") fn metric() -> std.ffi.CFn<fn(Object, Selector) -> u32>
+    @c_symbol("pu_set_metric") fn set_metric() -> std.ffi.CFn<fn(Object, Selector, u32) -> ()>
+    @c_symbol("pu_range") fn range() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_set_range") fn set_range() -> std.ffi.CFn<fn(Object, Selector, f64) -> ()>
+    @c_symbol("pu_start") fn start() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_end") fn end() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_time_cursor") fn cursor() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_inspect") fn inspect() -> std.ffi.CFn<fn(Object, Selector, f64, f64, f64, bool) -> ()>
+    @c_symbol("pu_select_peak") fn select_peak() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_step") fn step() -> std.ffi.CFn<fn(Object, Selector, i64) -> ()>
+    @c_symbol("pu_go_live") fn go_live() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+}
+
+priv fn register_timeline() needs { Runtime, AppKit, Timeline } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUTimeline", 0)
+    add_storage<Selection>(cls, c"_puSelection")
+    method(cls, c"init", Timeline.init_timeline().raw(), c"@@:")
+    method(cls, c"live", Runtime.property().raw(), c"@@:")
+    method(cls, c"history", Timeline.history().raw(), c"@@:")
+    method(cls, c"frame", Timeline.selected_frame().raw(), c"@@:")
+    method(cls, c"inspecting", Timeline.inspecting().raw(), c"B@:")
+    method(cls, c"locked", Timeline.locked().raw(), c"B@:")
+    method(cls, c"index", Timeline.cursor_index().raw(), c"Q@:")
+    method(cls, c"peak", Timeline.peak().raw(), c"Q@:")
+    method(cls, c"metric", Timeline.metric().raw(), c"I@:")
+    method(cls, c"setMetric:", Timeline.set_metric().raw(), c"v@:I")
+    method(cls, c"range", Timeline.range().raw(), c"d@:")
+    method(cls, c"setRange:", Timeline.set_range().raw(), c"v@:d")
+    method(cls, c"start", Timeline.start().raw(), c"d@:")
+    method(cls, c"end", Timeline.end().raw(), c"d@:")
+    method(cls, c"cursor", Timeline.cursor().raw(), c"d@:")
+    method(cls, c"inspect:target:radius:lock:", Timeline.inspect().raw(), c"v@:dddB")
+    method(cls, c"selectPeak", Timeline.select_peak().raw(), c"v@:")
+    method(cls, c"step:", Timeline.step().raw(), c"v@:q")
+    method(cls, c"goLive", Timeline.go_live().raw(), c"v@:")
+    register_record(cls, c"_puSelection")
+}
+
+priv fn selection(this: Object) -> std.ffi.MutPtr<Selection> needs { Runtime, std.Unsafe } {
+    record_data<Selection>(this)
+}
+
+priv fn readings(history: HistoryData) -> std.ffi.Ptr<Sample> {
+    std.ffi.Ptr.as_const(history.samples)
+}
+
+priv fn current(state: Selection, data: HistoryData) -> Window needs { Samples } {
+    if state.held { state.window } else { Samples.live(readings(data), data.count, state.window.range) }
+}
+
+priv fn current_window(this: Object) -> Window needs { Runtime, Samples, std.Unsafe } {
+    let state = selection(this).read()
+    if state.held { return state.window }
+    current(state, history_data(state.history).read())
+}
+
+@c_fn("pu_init_timeline")
+pub fn init_timeline(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, AppKit, Samples, std.Unsafe } {
+        let timeline = Runtime.init(this, Runtime.named(c"PUTimeline")) ?? return .None
+        let history = Runtime.new(Runtime.named(c"PUHistory"))
+        keep(timeline, c"live", .Some(history))
+        Runtime.release(history)
+        let data = history_data(history).read()
+        let window = Samples.live(readings(data), 0, 60.0)
+        selection(timeline).write(Selection { window, history, metric: CPU_KEY, held: false })
+        .Some(timeline)
+    }
+}
+
+@c_fn("pu_history")
+pub fn selected_history(this: Object, cmd: Selector) -> Object {
+    provide { Runtime, std.Unsafe } { selection(this).read().history }
+}
+
+@c_fn("pu_selected_frame")
+pub fn selected_frame(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, NS, Samples, std.Unsafe } {
+        let state = selection(this).read()
+        let data = history_data(state.history).read()
+        frame_at_index(data, current(state, data).index)
+    }
+}
+
+@c_fn("pu_inspecting")
+pub fn inspecting(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, std.Unsafe } { selection(this).read().held }
+}
+
+@c_fn("pu_locked")
+pub fn locked(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, std.Unsafe } {
+        let state = selection(this).read()
+        state.held && state.window.locked
+    }
+}
+
+@c_fn("pu_cursor_index")
+pub fn cursor_index(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, Samples, std.Unsafe } {
+        let state = selection(this).read()
+        let data = history_data(state.history).read()
+        if data.count == 0 { NOT_FOUND } else { current(state, data).index }
+    }
+}
+
+@c_fn("pu_peak")
+pub fn peak_index(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, Samples, std.Unsafe } {
+        let state = selection(this).read()
+        let data = history_data(state.history).read()
+        let w = current(state, data)
+        let index = Samples.peak(readings(data), data.count, state.metric, w.start, w.end)
+        if index == data.count { NOT_FOUND } else { index }
+    }
+}
+
+@c_fn("pu_metric")
+pub fn selected_metric(this: Object, cmd: Selector) -> u32 {
+    provide { Runtime, std.Unsafe } { selection(this).read().metric }
+}
+
+@c_fn("pu_set_metric")
+pub fn set_metric(this: Object, cmd: Selector, metric: u32) {
+    provide { Runtime, std.Unsafe } {
+        let data = selection(this)
+        let state = data.read()
+        state.metric = metric
+        data.write(state)
+    }
+}
+
+@c_fn("pu_range")
+pub fn selected_range(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { selection(this).read().window.range }
+}
+
+@c_fn("pu_set_range")
+pub fn set_range(this: Object, cmd: Selector, seconds: f64) {
+    provide { Runtime, Samples, std.Unsafe } {
+        let data = selection(this)
+        let state = data.read()
+        if state.held {
+            let history = history_data(state.history).read()
+            Samples.resize(readings(history), history.count, mut state.window, seconds)
+        } else { state.window.range = seconds }
+        data.write(state)
+    }
+}
+
+@c_fn("pu_start")
+pub fn selected_start(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, Samples, std.Unsafe } { current_window(this).start }
+}
+
+@c_fn("pu_end")
+pub fn selected_end(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, Samples, std.Unsafe } { current_window(this).end }
+}
+
+@c_fn("pu_time_cursor")
+pub fn selected_cursor(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, Samples, std.Unsafe } { current_window(this).cursor }
+}
+
+// Freeze the time axis and attribution together on the first selection.
+// Subsequent scrubs only change the window. Live samples continue to arrive.
+priv fn hold(this: Object, state: Selection, window: Window) needs { Runtime, AppKit, History, std.Unsafe } {
+    let next = state
+    if !state.held {
+        let snapshot = History.copy(state.history)
+        keep(this, c"puSnapshot", .Some(snapshot))
+        Runtime.release(snapshot)
+        next.history = snapshot
+        next.held = true
+    }
+    next.window = window
+    selection(this).write(next)
+}
+
+@c_fn("pu_inspect")
+pub fn inspect_time(this: Object, cmd: Selector, time: f64, target: f64, radius: f64, lock: bool) {
+    provide { Runtime, AppKit, History, Samples, std.Unsafe } {
+        let state = selection(this).read()
+        let data = history_data(state.history).read()
+        let w = current(state, data)
+        if Samples.inspect(readings(data), data.count, mut w, state.metric, time, target, radius, lock) { hold(this, state, w) }
+    }
+}
+
+@c_fn("pu_select_peak")
+pub fn hold_peak(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, History, Samples, std.Unsafe } {
+        let state = selection(this).read()
+        let data = history_data(state.history).read()
+        let w = current(state, data)
+        if Samples.select_peak(readings(data), data.count, mut w, state.metric) { hold(this, state, w) }
+    }
+}
+
+@c_fn("pu_step")
+pub fn step_cursor(this: Object, cmd: Selector, amount: i64) {
+    provide { Runtime, AppKit, History, Samples, std.Unsafe } {
+        let state = selection(this).read()
+        let data = history_data(state.history).read()
+        let w = current(state, data)
+        if Samples.step(readings(data), data.count, mut w, amount) { hold(this, state, w) }
+    }
+}
+
+@c_fn("pu_go_live")
+pub fn go_live(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, std.Unsafe } {
+        let data = selection(this)
+        let state = data.read()
+        if !state.held { return }
+        state.history = get(this, c"live") ?? return
+        state.held = false
+        data.write(state)
+        keep(this, c"puSnapshot", .None)
+    }
+}

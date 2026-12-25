@@ -375,7 +375,7 @@ static PUFrame *frame(double time, double cpu) {
 }
 
 static void testTimeline(void) {
-    PUTimeline *timeline = [PUTimeline new];
+    PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
     assert(!timeline.frame && timeline.peak == NSNotFound);
     [timeline selectPeak];
     [timeline step:-1];
@@ -521,7 +521,7 @@ static void capture(NSView *view, NSString *name) {
 @end
 
 static void captureDemo(void) {
-    PUTimeline *timeline = [PUTimeline new];
+    PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
     const uint8_t load[] = {
         13, 16, 11, 12, 14, 21, 17, 26, 19, 14, 11, 18, 15, 17, 28, 41, 52, 33, 38, 22,
         17, 13, 16, 14, 11, 21, 16, 23, 18, 22, 38, 62, 49, 56, 70, 65, 88, 74, 81, 65,
@@ -552,7 +552,7 @@ static void captureDemo(void) {
 }
 
 static void testScaleTransition(void) {
-    PUTimeline *timeline = [PUTimeline new];
+    PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
     PUChart *chart = [[NSClassFromString(@"PUChart") alloc] initWithFrame:NSMakeRect(0, 0, 428, 168)];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:chart.bounds styleMask:NSWindowStyleMaskBorderless
         backing:NSBackingStoreBuffered defer:NO];
@@ -585,7 +585,7 @@ static void testScaleTransition(void) {
 static void testDenseChart(void) {
     // Alternate steep values at subpixel spacing to stress the stroke renderer.
     // This fixture never enters the live sampler or the saved example images.
-    PUTimeline *timeline = [PUTimeline new];
+    PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
     timeline.range = 900;
     for (int i = 0; i <= 900; i++) {
         double v = i % 2 ? 80 + i % 20 : i % 17;
@@ -683,7 +683,7 @@ static void testControls(void) {
     @autoreleasepool {
         PUDashboard *view;
         @autoreleasepool {
-            view = [[PUDashboard alloc] initWithTimeline:[PUTimeline new]];
+            view = [[PUDashboard alloc] initWithTimeline:[NSClassFromString(@"PUTimeline") new]];
             released = view;
         }
         for (PUMetric i = PUCPU; i < PUMetricCount; i++) {
@@ -736,7 +736,7 @@ static void testControls(void) {
 }
 
 static void testTrafficGroups(void) {
-    PUTimeline *timeline = [PUTimeline new];
+    PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
     PUFrame *sample = [[PUDemoFrame alloc] initWithSample:(pulse_Sample){
         .time = 10, .wall = 1000000, .cpu = 20, .down = 1000, .up = 500}];
     [timeline.live append:sample];

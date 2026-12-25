@@ -5,10 +5,13 @@ namespace pulse
 priv extern service Runtime {
     @objc_class("NSObject") fn object() -> Object
     @objc_super("init") fn init(obj: Object, cls: Object) -> Option<Object>
+    fn proto(name: std.ffi.CStr) -> Object = "objc_getProtocol"
+    fn conform(cls: Object, proto: Object) -> bool = "class_addProtocol"
     fn named(name: std.ffi.CStr) -> Object = "objc_getClass"
     fn class_of(instance: Object) -> Object = "object_getClass"
     fn add_ivar(cls: Object, name: std.ffi.CStr, bytes: u64, align: u8, encoding: std.ffi.CStr) -> bool = "class_addIvar"
     fn ivar(cls: Object, name: std.ffi.CStr) -> Object = "class_getInstanceVariable"
+    fn size(cls: Object) -> u64 = "class_getInstanceSize"
     fn offset(ivar: Object) -> i64 = "ivar_getOffset"
     fn subclass(parent: Object, name: std.ffi.CStr, extra: u64) -> Object = "objc_allocateClassPair"
     fn method(cls: Object, sel: Selector, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
@@ -74,8 +77,20 @@ priv fn storage<T>(this: Object, name: std.ffi.CStr) -> std.ffi.MutPtr<T> needs 
     std.ffi.MutPtr.from_raw<T>(this.raw + Runtime.offset(ivar).to_u64())
 }
 
+// These classes derive directly from NSObject. Their first ivar starts
+// after the aligned superclass. Check the layout once at registration
+// instead of searching for its name on every read of a sample or cursor.
+priv fn register_record(cls: Object, first: std.ffi.CStr) needs { Runtime } {
+    Runtime.register(cls)
+    assert Runtime.offset(Runtime.ivar(cls, first)).to_u64() == Runtime.size(Runtime.object())
+}
+
+priv fn record_data<T>(this: Object) -> std.ffi.MutPtr<T> needs { Runtime, std.Unsafe } {
+    std.ffi.MutPtr.from_raw<T>(this.raw + Runtime.size(Runtime.object()))
+}
+
 @export("pulse_register")
-pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler } {
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler, History, Timeline } {
     register_search()
     register_heart()
     register_buttons()
@@ -85,5 +100,12 @@ pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Button
     register_target()
     register_ports()
     register_sampler()
+    register_history()
+    register_timeline()
     true
+}
+
+priv fn conform(cls: Object, name: std.ffi.CStr) needs { Runtime } {
+    let added = Runtime.conform(cls, Runtime.proto(name))
+    assert added
 }

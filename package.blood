@@ -119,7 +119,15 @@ Package {
             "date", "timeIntervalSince1970", "startIfNeeded", "readWithInterval:", "busiest",
             "initWithSample:", "setGraphics:", "setCoreData:",
             "readProcessesAfter:elapsed:traffic:seconds:", "setMonitoringDocker:", "readAt:", "setDocker:",
-            "pu_monitor_docker", "pu_set_monitor_docker", "pu_read_sample"
+            "pu_monitor_docker", "pu_set_monitor_docker", "pu_read_sample",
+            "addObjectsFromArray:", "removeObjectsInRange:", "copy", "memcpy", "pu_copy_history",
+            "pu_samples", "pu_init_history", "pu_frame_count", "pu_frame_at", "pu_append_frame",
+            "objc_getProtocol", "class_addProtocol",
+            "pu_init_timeline", "pu_history", "pu_selected_frame", "pu_inspecting", "pu_locked",
+            "pu_cursor_index", "pu_peak", "pu_metric", "pu_set_metric", "pu_range", "pu_set_range",
+            "pu_start", "pu_end", "pu_inspect", "pu_select_peak", "pu_step", "pu_go_live",
+            "pu_time_cursor",
+            "class_getInstanceSize"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

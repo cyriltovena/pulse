@@ -310,29 +310,3 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
     return row < _count ? ((const pulse_ProcessRow *)_rows.bytes)[row].depth : 0;
 }
 @end
-
-@implementation PUHistory {
-    pulse_Sample _samples[PUHistoryCapacity];
-    NSMutableArray<PUFrame *> *_frames;
-}
-- (instancetype)init {
-    if ((self = [super init])) _frames = [NSMutableArray array];
-    return self;
-}
-- (id)copyWithZone:(NSZone *)zone {
-    PUHistory *copy = [[PUHistory allocWithZone:zone] init];
-    memcpy(copy->_samples, _samples, self.count * sizeof(*_samples));
-    [copy->_frames addObjectsFromArray:_frames];
-    return copy;
-}
-- (const pulse_Sample *)samples { return _samples; }
-- (NSUInteger)count { return _frames.count; }
-- (PUFrame *)frameAt:(NSUInteger)index { return index < self.count ? _frames[index] : nil; }
-- (void)append:(PUFrame *)frame {
-    pulse_Sample sample = frame.sample;
-    NSUInteger count = pulse_append(_samples, sizeof(_samples)/sizeof(*_samples), self.count,
-                                    &sample, PUHistorySeconds);
-    [_frames addObject:frame];
-    if (count < _frames.count) [_frames removeObjectsInRange:NSMakeRange(0, _frames.count - count)];
-}
-@end

@@ -160,7 +160,7 @@
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    _timeline = [PUTimeline new];
+    _timeline = [NSClassFromString(@"PUTimeline") new];
     _sampler = [NSClassFromString(@"PUSampler") new];
     _sampler.monitorDocker = [NSUserDefaults.standardUserDefaults boolForKey:@"MonitorLocalDocker"];
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:94];
