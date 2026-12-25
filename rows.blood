@@ -55,9 +55,13 @@ priv fn process_key(pid: u32, start: u64) -> Process {
     Process { pid, start, parent: 0, parent_index: std.u32.MAX, agent: 0, ticks: 0, memory: 0, cpu: -1.0 }
 }
 
-priv fn process_matches(owner: Object, pid: u32, query: Object) -> bool needs { Rows, NS } {
-    NS.length(query) == 0 || NS.matches(Rows.name(owner), query) || (Rows.agent(owner) is .Some(agent) && NS.matches(agent, query)) ||
+priv fn label_matches(name: Object, agent: Option<Object>, pid: u32, query: Object) -> bool needs { NS } {
+    NS.matches(name, query) || (agent is .Some(label) && NS.matches(label, query)) ||
         NS.contains(decimal(pid.to_u64()), query)
+}
+
+priv fn process_matches(owner: Object, pid: u32, query: Object) -> bool needs { Rows, NS } {
+    NS.length(query) == 0 || label_matches(Rows.name(owner), Rows.agent(owner), pid, query)
 }
 
 priv fn protocol_name(udp: bool) -> Object needs { AppKit } {

@@ -10,11 +10,7 @@ priv extern service Observer {
     fn traffic(reader: Object, @ptr rows: [Process], count: u64, wall: f64, seconds: f64) -> Option<Object>
     @objc("arrayWithCapacity:") fn records(cls: Object, count: u64) -> Object
     @objc("records") fn existing(frame: Object) -> Option<Object>
-    @objc("row") fn row(record: Object) -> Process
-    @objc("identity") fn identity(record: Object) -> Object
     @objc("setRecords:agents:") fn assign(frame: Object, records: Object, agents: Object)
-    @objc("setTotal:") fn total(frame: Object, count: u64)
-    @objc("setAttributedCPU:") fn attributed(frame: Object, cpu: f64)
     @objc("setSockets:") fn set_sockets(frame: Object, sockets: Object)
     @objc("setTraffic:") fn set_traffic(frame: Object, traffic: Option<Object>)
 }
@@ -56,7 +52,7 @@ priv fn executable_matches(identity: Object, name: [u8]) -> bool needs { Identit
 priv fn identify(pid: i32, name: [u8], record: Option<Object>) -> Object
         needs { Observer, Identity, AppKit, NS, Runtime, std.Unsafe } {
     if record is .Some(prior) {
-        let identity = Observer.identity(prior)
+        let identity = record_data<Observation>(prior).read().identity
         // exec can change the name without changing the PID or start time.
         if executable_matches(identity, name) { return identity }
     }
@@ -72,7 +68,7 @@ priv fn unchanged(a: Process, b: Process) -> bool {
 // Quiet processes often have identical observations for minutes. Reuse
 // their immutable records without retaining a chain of previous frames.
 priv fn observations(previous: Object, before: [Process], rows: [Process], labels: [Object]) -> Object
-        needs { Observer, Runtime, NS } {
+        needs { Observer, Runtime, NS, std.Unsafe } {
     let records = Observer.records(NS.arrays(), rows.len())
     let cls = Runtime.named(c"PURecord")
     let j: u64 = 0
@@ -80,7 +76,7 @@ priv fn observations(previous: Object, before: [Process], rows: [Process], label
         while j < before.len() && before[j].pid < rows[i].pid { j += 1 }
         if j < before.len() && unchanged(before[j], rows[i]) {
             let item = NS.at(previous, j)
-            if Observer.identity(item).raw == labels[i].raw {
+            if record_data<Observation>(item).read().identity.raw == labels[i].raw {
                 NS.add(records, item)
                 continue
             }
@@ -97,7 +93,7 @@ priv fn collect_processes(frame: Object, last: Option<Object>, elapsed: u64, rea
     let ids = list_pids()
     if ids.is_empty() { return }
     let previous = if last is .Some(prior) { Observer.existing(prior) ?? array() } else { array() }
-    let before = [Observer.row(NS.at(previous, k)) for k in 0..NS.count(previous)]
+    let before = [observation(previous, k).row for k in 0..NS.count(previous)]
     let rows = Vec.new<Process>()
     let labels = Vec.new<Object>()
     rows.reserve(ids.len())
@@ -124,8 +120,11 @@ priv fn collect_processes(frame: Object, last: Option<Object>, elapsed: u64, rea
                             memory: usage.footprint, agent: if agent is .Some { id } else { 0 }, cpu: -1.0, parent_index: 0 })
     }
     let attributed = processes(before, mut rows, elapsed, processor_count().to_u32())
-    Observer.total(frame, total)
-    Observer.attributed(frame, attributed)
+    let state = frame_data(frame)
+    let data = state.read()
+    data.total = total
+    data.attributed = attributed
+    state.write(data)
     let sockets = Observer.sockets(Runtime.alloc(Runtime.named(c"PUPortSample")), rows, rows.len())
     Observer.set_sockets(frame, sockets)
     Runtime.release(sockets)

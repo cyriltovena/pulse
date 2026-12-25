@@ -63,8 +63,9 @@ priv fn history_data(this: Object) -> std.ffi.MutPtr<HistoryData> needs { Runtim
 pub fn init_history(this: Object, cmd: Selector) -> Option<Object> {
     provide { Runtime, AppKit, NS, std.Unsafe } {
         let history = Runtime.init(this, Runtime.named(c"PUHistory")) ?? return .None
-        let frames = array()
+        let frames = Runtime.new(NS.arrays())
         keep(history, c"puFrames", .Some(frames))
+        Runtime.release(frames)
         let samples = storage<Sample>(history, c"_puSamples")
         history_data(history).write(HistoryData { frames, samples, count: 0 })
         .Some(history)

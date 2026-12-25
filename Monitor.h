@@ -13,7 +13,6 @@ typedef NS_ENUM(NSInteger, PUScope) {
 };
 
 enum { PUHistorySeconds = 15 * 60, PUHistoryCapacity = PUHistorySeconds + 2 };
-static const double PUGapSeconds = 1.5;
 
 @interface PUProcess : NSObject
 @property(nonatomic, readonly) NSString *name;
@@ -44,7 +43,6 @@ static const double PUGapSeconds = 1.5;
 @property(nonatomic, readonly) BOOL monitoringDocker;
 @end
 
-BOOL PUMatchesProcess(NSString *name, NSString *agent, uint32_t pid, NSString *filter);
 
 // A display order belongs to one frame. Build process objects only for requested rows.
 @interface PUProcessList : NSObject

@@ -158,7 +158,15 @@ Package {
             "pu_process_agent", "pu_set_parent", "pu_release_process",
             "proc_listallpids", "initWithPID:executable:", "initWithRow:identity:", "initWithRows:count:",
             "read:count:wall:seconds:", "arrayWithCapacity:", "records", "row", "identity",
-            "setRecords:agents:", "setTotal:", "setAttributedCPU:", "setSockets:", "setTraffic:"
+            "setRecords:agents:", "setTotal:", "setAttributedCPU:", "setSockets:", "setTraffic:",
+            "initWithUsage:identity:agent:", "processAt:", "setParent:", "ownerIndex", "checkedOwnerAt:",
+            "pu_set_frame_item", "pu_free_observation", "pu_init_observation", "pu_init_frame",
+            "pu_frame_sample", "pu_total_load", "pu_load_for", "pu_usage_for", "pu_process_for",
+            "pu_children_of", "pu_ports_for", "pu_checked_ports", "pu_frame_visible", "pu_frame_total",
+            "pu_frame_agents", "pu_attributed_cpu", "pu_frame_monitoring", "pu_assign_records",
+            "pu_process_at", "pu_with_parent", "pu_port_process", "pu_process_data", "pu_matches_filter",
+            "pu_frame_cores",
+            "getObjects:range:"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

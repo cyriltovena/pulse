@@ -170,6 +170,7 @@ static BOOL ownsPort(PUFrame *frame, uint16_t number, BOOL udp) {
 - (PUProcess *)processAt:(NSUInteger)i;
 - (instancetype)initWithSample:(pulse_Sample)sample;
 - (void)setDocker:(PUDockerSample *)sample;
+- (void)setTraffic:(PUTrafficSample *)sample;
 - (NSData *)processData;
 @end
 
@@ -380,8 +381,29 @@ static void testProcessActions(PUStopPanel *panel) {
 @end
 
 static PUFrame *frame(double time, double cpu) {
-    return [[PUFrame alloc] initWithSample:(pulse_Sample){.time = time, .wall = 1000000 + time,
+    return [[NSClassFromString(@"PUFrame") alloc] initWithSample:(pulse_Sample){.time = time, .wall = 1000000 + time,
         .cpu = cpu, .memory = -1, .gpu = -1, .down = -1, .up = -1}];
+}
+
+static void testSnapshotLifetime(void) {
+    PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
+    __weak PUFrame *first;
+    __weak PUFrame *last;
+    @autoreleasepool {
+        PUFrame *one = frame(1, 25);
+        first = one;
+        [timeline.live append:one];
+        [timeline step:0];
+        PUFrame *two = frame(1000, 40);
+        last = two;
+        [timeline.live append:two];
+    }
+    assert(first && last && timeline.frame == first && timeline.live.count == 1);
+    [timeline goLive];
+    assert(!first && timeline.frame == last);
+    timeline = nil;
+    assert(!last);
+    puts("PASS  Held frame survives eviction and returns its storage on Go Live");
 }
 
 static void testTimeline(void) {
@@ -468,18 +490,7 @@ static void capture(NSView *view, NSString *name) {
 - (instancetype)initWithData:(NSData *)data;
 @end
 
-@interface PUDemoFrame : PUFrame
-@end
-@implementation PUDemoFrame {
-    PUTrafficSample *_rates;
-}
-- (NSUInteger)visible { return 412; }
-- (NSUInteger)total { return 531; }
-- (NSUInteger)agents { return 1; }
-- (double)attributedCPU { return self.sample.cpu * .955; }
-- (PUTrafficSample *)traffic {
-    if (_rates) return _rates;
-    pulse_Sample s = self.sample;
+static PUTrafficSample *demoTraffic(pulse_Sample s) {
     pulse_Traffic rates[] = {
         {.pid = 727, .start = 1, .down = s.down * .52, .up = s.up * .01},
         {.pid = 731, .start = 1, .down = s.down * .20, .up = s.up * .09},
@@ -488,10 +499,10 @@ static void capture(NSView *view, NSString *name) {
         {.pid = 960, .start = 1, .down = s.down * .05, .up = s.up * .09},
         {.pid = 971, .start = 1, .down = s.down * .02, .up = s.up * .01}
     };
-    _rates = [[NSClassFromString(@"PUTrafficSample") alloc] initWithData:[NSData dataWithBytes:rates length:sizeof(rates)]];
-    return _rates;
+    return [[NSClassFromString(@"PUTrafficSample") alloc] initWithData:[NSData dataWithBytes:rates length:sizeof(rates)]];
 }
-- (PUProcess *)processMatching:(pulse_Process)row {
+
+static PUProcess *demoProcess(pulse_Process row) {
     PUDemoIdentity *label = [PUDemoIdentity new];
     switch (row.pid) {
         case 727: case 731:
@@ -506,8 +517,26 @@ static void capture(NSView *view, NSString *name) {
     }
     return [[NSClassFromString(@"PUProcess") alloc] initWithUsage:row identity:label agent:nil];
 }
-- (instancetype)initWithSample:(pulse_Sample)sample {
-    if (!(self = [super initWithSample:sample])) return nil;
+
+static Class demoFrameClass(void) {
+    static Class cls;
+    if (cls) return cls;
+    cls = testSubclass(@"PUFrame", "PUDemoFrame");
+    overrideMethod(cls, "visible", ^NSUInteger(id self) { (void)self; return 412; });
+    overrideMethod(cls, "total", ^NSUInteger(id self) { (void)self; return 531; });
+    overrideMethod(cls, "agents", ^NSUInteger(id self) { (void)self; return 1; });
+    overrideMethod(cls, "attributedCPU", ^double(PUFrame *f) { return f.sample.cpu * .955; });
+    overrideMethod(cls, "processMatching:", ^PUProcess *(id self, pulse_Process row) {
+        (void)self;
+        return demoProcess(row);
+    });
+    objc_registerClassPair(cls);
+    return cls;
+}
+
+static PUFrame *demoFrameOfClass(Class cls, pulse_Sample sample) {
+    PUFrame *frame = [[cls alloc] initWithSample:sample];
+    [frame setTraffic:demoTraffic(sample)];
     NSArray *names = @[@"swift-frontend", @"Xcode", @"Safari", @"Simulator", @"clang", @"Preview",
                        @"Codex", @"Terminal", @"Finder", @"TextEdit"];
     NSArray *bundles = @[@"", @"com.apple.dt.Xcode", @"com.apple.Safari", @"com.apple.iphonesimulator",
@@ -523,12 +552,15 @@ static void capture(NSView *view, NSString *name) {
         BOOL agent = i == 0 || i == 4 || i == 6;
         pulse_Process row = {.pid = pids[i], .start = pids[i], .memory = (uint64_t)mib[i] * 1048576,
             .cpu = cpu[i] * sample.cpu / 88, .agent = agent ? pids[6] : 0, .parent_index = UINT32_MAX};
-        [rows addObject:[[PURecord alloc] initWithRow:row identity:label]];
+        [rows addObject:[[NSClassFromString(@"PURecord") alloc] initWithRow:row identity:label]];
     }
-    [self setRecords:rows agents:@{@(pids[6]): @"Codex"}];
-    return self;
+    [frame setRecords:rows agents:@{@(pids[6]): @"Codex"}];
+    return frame;
 }
-@end
+
+static PUFrame *demoFrame(pulse_Sample sample) {
+    return demoFrameOfClass(demoFrameClass(), sample);
+}
 
 static void captureDemo(void) {
     PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
@@ -545,7 +577,7 @@ static void captureDemo(void) {
             .gpu = 7 + 2 * cos(i * .6) + .42 * load[(i + 2) % sizeof(load)],
             .down = 120000 + 4400000 * exp(-pow(((double)i - 13) / 2., 2)) +
                 2300000 * exp(-pow(((double)i - 36) / 5., 2)), .up = 4700 * load[i]};
-        [timeline.live append:[[PUDemoFrame alloc] initWithSample:s]];
+        [timeline.live append:demoFrame(s)];
     }
     [timeline selectPeak];
     assert(timeline.locked && timeline.frame.sample.cpu == 88);
@@ -601,7 +633,7 @@ static void testDenseChart(void) {
         double v = i % 2 ? 80 + i % 20 : i % 17;
         pulse_Sample s = {.time = i, .wall = 1000000 + i, .cpu = v, .memory = (30 + v / 4) * 1073741824.,
                           .gpu = i % 7 ? 100 - v : -1, .down = v * 50, .up = v};
-        [timeline.live append:[[PUFrame alloc] initWithSample:s]];
+        [timeline.live append:[[NSClassFromString(@"PUFrame") alloc] initWithSample:s]];
     }
     PUDashboard *view = [[PUDashboard alloc] initWithTimeline:timeline];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
@@ -747,8 +779,8 @@ static void testControls(void) {
 
 static void testTrafficGroups(void) {
     PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
-    PUFrame *sample = [[PUDemoFrame alloc] initWithSample:(pulse_Sample){
-        .time = 10, .wall = 1000000, .cpu = 20, .down = 1000, .up = 500}];
+    PUFrame *sample = demoFrame((pulse_Sample){
+        .time = 10, .wall = 1000000, .cpu = 20, .down = 1000, .up = 500});
     [timeline.live append:sample];
     [timeline selectPeak];
     PUDashboard *view = [[PUDashboard alloc] initWithTimeline:timeline];
@@ -783,7 +815,7 @@ static void testDetailLifetime(void) {
         assert(!table.numberOfRows && !blood_last_trap_code());
     }
     @autoreleasepool {
-        PUFrame *f = [[PUDemoFrame alloc] initWithSample:(pulse_Sample){.time = 10, .down = 1000, .up = 500}];
+        PUFrame *f = demoFrame((pulse_Sample){.time = 10, .down = 1000, .up = 500});
         [table showFrame:f scope:PUTrafficApps sortBy:PUNetwork ascending:NO live:NO animated:NO];
     }
     assert(table.numberOfRows == 5);
@@ -833,18 +865,17 @@ static NSArray<PUProcess *> *rankedProcesses(PUFrame *frame, PUScope scope, BOOL
     return rows;
 }
 
-@interface PUCountedFrame : PUFrame
-@property(nonatomic) NSUInteger reads;
-@end
-@implementation PUCountedFrame
-- (PUProcess *)processAt:(NSUInteger)i {
-    _reads++;
-    return [super processAt:i];
-}
-@end
-
 static void testProcessList(void) {
-    PUCountedFrame *frame = [PUCountedFrame new];
+    __block NSUInteger reads = 0;
+    Class cls = testSubclass(@"PUFrame", "PUCountedFrame");
+    SEL at = @selector(processAt:);
+    PUProcess *(*original)(id, SEL, NSUInteger) = (void *)class_getMethodImplementation(class_getSuperclass(cls), at);
+    overrideMethod(cls, "processAt:", ^PUProcess *(id self, NSUInteger i) {
+        reads++;
+        return original(self, at, i);
+    });
+    objc_registerClassPair(cls);
+    PUFrame *frame = [cls new];
     NSMutableArray *records = [NSMutableArray array];
     NSArray *names = @[@"Parent", @"agent-binary", @"Étude", @"Other"];
     for (uint32_t i = 0; i < names.count; i++) {
@@ -852,15 +883,15 @@ static void testProcessList(void) {
         label.name = names[i];
         pulse_Process row = {.pid = 100 + i, .start = 10 + i, .cpu = 5 + i,
             .agent = (i == 1 || i == 2) ? 101 : 0, .parent_index = i == 1 || i == 2 ? i - 1 : UINT32_MAX};
-        [records addObject:[[PURecord alloc] initWithRow:row identity:label]];
+        [records addObject:[[NSClassFromString(@"PURecord") alloc] initWithRow:row identity:label]];
     }
     [frame setRecords:records agents:@{@101: @"Codex"}];
     pulse_Order order = {.scope = PUTree};
     PUProcessList *tree = [[NSClassFromString(@"PUProcessList") alloc] initWithFrame:frame order:order filter:@"étu"];
     assert(tree.count == 3 && tree.maximum == 7 && [tree depthAtRow:2] == 2);
-    assert(!frame.reads && ![tree processAtRow:3]);
+    assert(!reads && ![tree processAtRow:3]);
     PUProcess *leaf = [tree processAtRow:2];
-    assert(frame.reads == 2 && leaf.usage.pid == 102 && [leaf.parent.name isEqual:@"Codex"]);
+    assert(reads == 2 && leaf.usage.pid == 102 && [leaf.parent.name isEqual:@"Codex"]);
     assert([tree processAtRow:0].usage.pid == 100 && [tree processAtRow:1].usage.pid == 101);
     order.scope = PUAgents;
     PUProcessList *agents = [[NSClassFromString(@"PUProcessList") alloc] initWithFrame:frame order:order filter:@"codex"];
@@ -1341,6 +1372,7 @@ int main(int argc, char **argv) {
         testTargetIdentity();
         testProcessList();
         testTimeline();
+        testSnapshotLifetime();
         testContainers();
         testLocalEngine();
         testSocketLayout();

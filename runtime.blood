@@ -94,7 +94,7 @@ priv fn record_data<T>(this: Object) -> std.ffi.MutPtr<T> needs { Runtime, std.U
 }
 
 @export("pulse_register")
-pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler, History, Timeline, Status, Accelerator, Docker, Nettop, RankingView, Identity } {
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler, History, Timeline, Status, Accelerator, Docker, Nettop, RankingView, Identity, Frame } {
     register_search()
     register_heart()
     register_buttons()
@@ -112,6 +112,7 @@ pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Button
     register_traffic()
     register_ranking()
     register_identity()
+    register_frame()
     true
 }
 
