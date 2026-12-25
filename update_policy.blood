@@ -77,6 +77,9 @@ priv fn update_display(snapshot: transfusion.Snapshot, busy: bool, automatic: bo
         result.preference = true
         result.detail = if busy { c"Inspection active. Updates wait." }
             else { c"Daily checks. You choose when to restart." }
+    } else if status is .Available && snapshot.installation is .Homebrew(.InspectionFailed) {
+        result.hint = c"Couldn’t check Homebrew"
+        result.detail = c"View the release for manual options."
     } else if busy {
         result.hint = c"Inspection active"
         result.detail = c"Back returns to your selection."
@@ -84,8 +87,8 @@ priv fn update_display(snapshot: transfusion.Snapshot, busy: bool, automatic: bo
         result.hint = c"Pinned in Homebrew"
         result.detail = c"Pulse leaves this version in place."
     } else if status is .Available && snapshot.installation is .Homebrew(.Unavailable) {
-        result.hint = c"Update through Homebrew"
-        result.detail = c"The local tap has no verified upgrade."
+        result.hint = c"No verified Homebrew update"
+        result.detail = c"View the release for manual options."
     } else if automatic {
         result.hint = c"Automatic updates on"
         result.detail = c"Only verified updates can install."
@@ -121,9 +124,11 @@ test "only verified providers can offer the next update step, with a fresh host 
     assert update_step(snapshot, false) is .Manual
     snapshot.status = .Available
     snapshot.action = .UpgradeFormula
-    for source in [transfusion.Installation.Unknown, .Homebrew(.Pinned), .Homebrew(.Unavailable)] {
+    for source in [transfusion.Installation.Unknown, .Homebrew(.Pinned),
+                   .Homebrew(.Unavailable), .Homebrew(.InspectionFailed)] {
         snapshot.installation = source
         assert update_step(snapshot, false) is .Manual
+        assert !update_display(snapshot, false, false).preference
         snapshot.status = .RestartRequired
         assert update_step(snapshot, false) is .Manual
         snapshot.status = .Available

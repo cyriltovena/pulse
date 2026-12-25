@@ -1,5 +1,13 @@
 namespace pulse
 
+// Pulse never defers termination. A request can only survive from the
+// restart click to the final notification inside that same terminate: call.
+@derive(Copy)
+priv struct UpdateQuit {
+    request: transfusion.QuitRequest
+    accepted: bool = false
+}
+
 // The delegate outlives the update view. Only the main thread touches this
 // record. Transfusion owns the operation and its release, including on retry.
 @repr(C) @derive(Copy)
@@ -8,6 +16,7 @@ priv struct UpdateState {
     status: transfusion.Status = .Idle
     automatic: bool = false
     background: bool = false
+    quit: Option<UpdateQuit> = .None
 }
 
 priv extern service ReleaseCheck {
@@ -45,6 +54,19 @@ priv fn update_preferences(this: Object, cmd: Selector) -> Object {
 
 priv fn update_slot(owner: Object) -> std.ffi.MutPtr<UpdateState> needs { Runtime, std.Unsafe } {
     storage<UpdateState>(owner, c"_puUpdater")
+}
+
+priv fn take_quit(owner: Object) -> Option<UpdateQuit> needs { Runtime, std.Unsafe } {
+    let slot = update_slot(owner)
+    let state = slot.read()
+    let quit = state.quit ?? return .None
+    state.quit = .None
+    slot.write(state)
+    .Some(quit)
+}
+
+priv fn cancel_quit(owner: Object) needs { Runtime, transfusion.Native, std.Unsafe } {
+    if take_quit(owner) is .Some(quit) { let _ = quit.request.finish(false) }
 }
 
 priv fn update_version(owner: Object) -> Option<str> needs { Updates, ReleaseCheck } {
@@ -124,6 +146,7 @@ priv fn poll_update(owner: Object, tick: bool)
         needs { Runtime, AppKit, ReleaseCheck, Updates, NS, Dashboard, Control, Menu, View, transfusion.Native, std.Unsafe } {
     let state = update_slot(owner).read()
     let busy = !Updates.may_restart(owner)
+    if busy && state.quit is .Some { cancel_quit(owner) }
     let snapshot = state.updater.poll(transfusion.Policy { automatic: state.automatic, busy })
     if tick && state.status is .Checking && snapshot.status is .Checking { return }
     if tick && state.status is .Installing && snapshot.status is .Installing {
@@ -211,7 +234,9 @@ priv fn toggle_auto_updates(this: Object, cmd: Selector, sender: Object) {
         AppKit.hidden(app.items.disable_updates, !enabled)
         state.automatic = enabled
         update_slot(this).write(state)
-        if !update_locked(state.status) { poll_update(this, false) }
+        // Transfusion must see opt-out before it processes any queued response.
+        // A manual check or an installation already in progress continues.
+        poll_update(this, false)
     }
 }
 
@@ -221,31 +246,53 @@ priv fn apply_update(this: Object, cmd: Selector, sender: Object) {
               transfusion.Native, std.Unsafe } {
         if !active_control(this, sender, c"puAction") { return }
         let state = update_slot(this).read()
+        if state.quit is .Some { return }
         let busy = !Updates.may_restart(this)
         let current = state.updater.poll(transfusion.Policy { automatic: state.automatic, busy })
         let step = update_step(current, busy)
-        let quit = false
         if cmd.raw == AppKit.selector(c"installUpdate:").raw && step is .Install {
             let _ = state.updater.install(!Updates.may_restart(this))
         } else if cmd.raw == AppKit.selector(c"restartUpdate:").raw && step is .Restart {
-            quit = state.updater.restart(!Updates.may_restart(this))
+            match state.updater.restart(!Updates.may_restart(this)) {
+                .Homebrew(request) => {
+                    state.quit = .Some(UpdateQuit { request })
+                    update_slot(this).write(state)
+                    Panel.quit(app(), .Some(this))
+                    // A veto or another cancelled termination returns here.
+                    cancel_quit(this)
+                    if app_state(this).read().timer.raw == 0 { return }
+                }
+                .Vetoed => {
+                    observe_update(this, current, true)
+                    return
+                }
+                // Sparkle sends its own quit. Poll for the resulting status or error.
+                .Sparkle | .NotReady | .Failed(_) => {}
+            }
         } else {
             observe_update(this, current, busy)
             return
         }
         poll_update(this, false)
-        // Only a prepared Homebrew helper asks Pulse to exit. Sparkle sends
-        // its own quit event. Neither path bypasses applicationShouldTerminate:.
-        if quit { Panel.quit(app(), .Some(this)) }
     }
 }
 
 @c_fn("pu_should_terminate")
 priv fn should_terminate(this: Object, cmd: Selector, sender: Object) -> u64 {
-    provide { Runtime, AppKit, Updates, std.Unsafe } {
-        if get(this, c"puInstalled") is .Some {
-            let status = update_slot(this).read().status
-            if (status is .RestartRequired || status is .Restarting) && !Updates.may_restart(this) { return 0 }
+    provide { Runtime, AppKit, Application, Updates, transfusion.Native, std.Unsafe } {
+        if get(this, c"puInstalled") is .None { return 1 }
+        let state = update_slot(this).read()
+        if (state.status is .RestartRequired || state.status is .Restarting) && !Updates.may_restart(this) {
+            cancel_quit(this)
+            return 0
+        }
+        if state.quit is .Some(quit) {
+            if sender.raw != app().raw || quit.accepted {
+                cancel_quit(this)
+                return 0
+            }
+            state.quit = .Some(UpdateQuit { request: quit.request, accepted: true })
+            update_slot(this).write(state)
         }
         1
     }

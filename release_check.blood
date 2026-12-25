@@ -18,10 +18,20 @@ priv fn changelog(body: str) -> str {
     notes.replace("**", "").replace("`", "")
 }
 
-priv fn check_error(error: transfusion.Error) -> str {
+// The server supplies a delay at receipt, not a live countdown.
+priv fn rate_limit_message(delay: Option<u64>) -> str {
+    let seconds = delay ?? return "GitHub limited this request. Try again later."
+    let wait = if seconds == 1 { "1 second" }
+        else if seconds < 60 { "$seconds seconds" }
+        else if seconds == 60 { "1 minute" }
+        else { "${(seconds + 59) / 60} minutes" }
+    "GitHub limited this request. Wait $wait before you try again."
+}
+
+priv fn check_error(error: transfusion.Error, delay: Option<u64>) -> str {
     match error {
         .Network => "Pulse could not reach GitHub. Check your connection and try again."
-        .RateLimit => "GitHub limited this request. Try again later."
+        .RateLimit => rate_limit_message(delay)
         .Http => "GitHub did not return a release. Try again later."
         .Response => "Pulse could not read the GitHub release. Try again later."
         .Configuration => "Pulse could not verify the update settings."
@@ -66,8 +76,14 @@ priv fn present_release(view: Object, snapshot: transfusion.Snapshot, busy: bool
         return
     }
     let display = update_display(snapshot, busy, automatic)
+    if snapshot.status is .Cancelled {
+        show_result(view, text(c"Update check cancelled"),
+                    text(c"Automatic updates are off. Choose Retry to check manually."), .None, display)
+        return
+    }
     if snapshot.status is .Failed(error) && (!install_failed(snapshot.status) || snapshot.release is .None) {
-        show_result(view, text(c"Couldn’t check for updates"), release_text(check_error(error)), .None, display)
+        let message = check_error(error, snapshot.retry_after_seconds)
+        show_result(view, text(c"Couldn’t check for updates"), release_text(message), .None, display)
         return
     }
     let .Some(release) = snapshot.release else {
@@ -83,6 +99,16 @@ priv fn present_release(view: Object, snapshot: transfusion.Snapshot, busy: bool
     keep(view, c"puSource", .Some(release_text(source_label(snapshot.installation))))
     keep(view, c"puTag", .Some(release_text(release.tag)))
     show_result(view, title, release_text(changelog(release.notes)), .Some(url), display)
+}
+
+test "only a rate limit shows the GitHub delay and never rounds down" {
+    assert check_error(.RateLimit, .None).contains("later")
+    assert check_error(.RateLimit, .Some(1)).contains("1 second before")
+    assert check_error(.RateLimit, .Some(59)).contains("59 seconds")
+    assert check_error(.RateLimit, .Some(60)).contains("1 minute before")
+    assert check_error(.RateLimit, .Some(61)).contains("2 minutes")
+    assert check_error(.RateLimit, .Some(300)).contains("5 minutes")
+    assert !check_error(.Network, .Some(300)).contains("minutes")
 }
 
 test "release notes omit separate Pulse installation recipes" {

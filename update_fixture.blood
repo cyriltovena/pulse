@@ -3,7 +3,8 @@ namespace pulse
 // Exported only by the test library. Each scenario has an isolated owner.
 // A live test supplies a simulated running version and uses the real API.
 @export("pulse_update_fixture")
-pub fn update_fixture(owner: Object, http: u64, body: std.ffi.CStr, source: u64, failure: u64, live: bool) -> bool {
+pub fn update_fixture(owner: Object, http: u64, body: std.ffi.CStr, source: u64, failure: u64,
+                      retry_after: u64, live: bool) -> bool {
     provide { Runtime, AppKit, Launcher, Updates, ReleaseCheck, transfusion.Native, std.Unsafe } {
         let version = update_version(owner) ?? return false
         let config = update_config(version)
@@ -13,6 +14,7 @@ pub fn update_fixture(owner: Object, http: u64, body: std.ffi.CStr, source: u64,
             2 => .Homebrew(.Pinned)
             3 => .Homebrew(.Ready)
             4 => .Direct
+            5 => .Homebrew(.InspectionFailed)
             _ => return false
         }
         let outcome: transfusion.Outcome = match failure {
@@ -27,9 +29,30 @@ pub fn update_fixture(owner: Object, http: u64, body: std.ffi.CStr, source: u64,
         let updater = if live {
             transfusion.Updater.new(config)
         } else {
-            transfusion.Updater.fixture(config, transfusion.Fixture { body: json, http_status: http, installation, outcome })
+            transfusion.Updater.fixture(config, transfusion.Fixture {
+                body: json, http_status: http, installation, outcome, retry_after_seconds: retry_after
+            })
         }
         set_updater(owner, updater)
         true
+    }
+}
+
+@repr(C, u8) @derive(Copy)
+pub enum FixtureQuit { Ready, Restarting, RelaunchFailed }
+
+// Inspect the shared fixture after AppKit returns or stops Pulse's timer.
+@export("pulse_fixture_quit")
+pub fn fixture_quit(owner: Object) -> FixtureQuit {
+    provide { Runtime, transfusion.Native, std.Unsafe } {
+        let state = update_slot(owner).read()
+        assert state.quit is .None
+        let snapshot = state.updater.poll(transfusion.Policy { automatic: state.automatic, busy: false })
+        match snapshot.status {
+            .RestartRequired => .Ready
+            .Restarting => .Restarting
+            .Failed(.Relaunch) => .RelaunchFailed
+            _ => { assert false; .Ready }
+        }
     }
 }
