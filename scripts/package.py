@@ -20,8 +20,8 @@ EXECUTABLE = "Contents/MacOS/Pulse"
 def verify(app, version):
     executable = app / EXECUTABLE
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
-    if subprocess.check_output(["lipo", "-archs", executable], text=True).strip() != "arm64":
-        raise SystemExit("Pulse requires a native arm64 build")
+    for arch in ("arm64", "x86_64"):
+        subprocess.run(["lipo", executable, "-verify_arch", arch], check=True)
     if subprocess.check_output([executable, "--version"], text=True).strip() != f"Pulse {version}":
         raise SystemExit("Unexpected executable version")
 
@@ -51,7 +51,7 @@ def package():
         raise SystemExit("Invalid Pulse bundle identity or version")
     verify(APP, version)
     DIST.mkdir(exist_ok=True)
-    folder = f"pulse-{version}-macos-arm64"
+    folder = f"pulse-{version}-macos-universal"
     with tempfile.TemporaryDirectory(dir=DIST) as temp:
         archive = Path(temp) / f"{folder}.tar.gz"
         # Construct fresh tar headers to omit usernames, extended attributes,

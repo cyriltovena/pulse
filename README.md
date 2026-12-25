@@ -12,7 +12,7 @@
 
 ## Install
 
-Requires an **Apple silicon Mac (arm64)** with **macOS 15 or later**. The prebuilt app needs no compiler.
+The universal app runs on Intel and Apple silicon Macs with **macOS 15 or later**.
 
 ### Homebrew
 
@@ -38,13 +38,13 @@ Click the red trace in the menu bar. Select **… → Open at Login** to start P
 
 ### Release archive
 
-Download the archive and its checksum from the same release. For version 0.1.2, use an empty folder and run these commands there.
+Download the archive and its checksum from the same release. For version 0.1.3, use an empty folder and run these commands there.
 
 ```sh
-shasum -a 256 -c pulse-0.1.2-macos-arm64.tar.gz.sha256 &&
-tar -xzf pulse-0.1.2-macos-arm64.tar.gz &&
-codesign --verify --deep --strict pulse-0.1.2-macos-arm64/Pulse.app &&
-open "$PWD/pulse-0.1.2-macos-arm64/Pulse.app"
+shasum -a 256 -c pulse-0.1.3-macos-universal.tar.gz.sha256 &&
+tar -xzf pulse-0.1.3-macos-universal.tar.gz &&
+codesign --verify --deep --strict pulse-0.1.3-macos-universal/Pulse.app &&
+open "$PWD/pulse-0.1.3-macos-universal/Pulse.app"
 ```
 
 The app has an ad hoc signature and no Apple notarization. The checksum verifies the download against the release. The signature checks bundle integrity. Neither establishes a verified developer identity. If macOS blocks launch, you can build from source. Keep the app in its own folder. To remove it, turn off **Open at Login**, quit Pulse and delete that folder.
@@ -103,14 +103,15 @@ History stays in memory. An inspected view holds its snapshot until you return t
 
 ## Build and test
 
-Use a logged-in Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
+Use a logged-in Apple silicon Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
 
 ```sh
+export BLOOD_TOOLCHAIN=0.0.23
 make test
 make run
 ```
 
-The local app is `build/Pulse.app`. Quit it before you reopen a new build.
+The local app is `build/Pulse.app`. Quit it before you reopen a new build. The tests run on the build Mac. To check a release on Intel, run `Pulse.app/Contents/MacOS/Pulse --sample` from the extracted directory and check the menu bar and chart labels.
 
 - `make test` runs Blood tests, a real sample and native AppKit tests. Tests use loopback sockets and signal only disposable child processes. A test service exercises login settings without registration.
 - `make demo` renders the CPU and traffic examples in `build/demo/`. Only the test executable contains the demonstration data.

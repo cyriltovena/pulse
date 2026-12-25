@@ -1281,8 +1281,9 @@ static void captureWorkload(PUDashboard *view) {
 }
 
 static void testMetricLabels(void) {
-    _Static_assert(NSTextAlignmentLeft == 0 && NSTextAlignmentCenter == 1 && NSTextAlignmentRight == 2,
-                   "Check the arm64 paragraph alignment constants");
+    _Static_assert(NSTextAlignmentLeft == 0 && NSTextAlignmentCenter == (TARGET_ABI_USES_IOS_VALUES ? 1 : 2) &&
+                   NSTextAlignmentRight == (TARGET_ABI_USES_IOS_VALUES ? 2 : 1),
+                   "Check the macOS paragraph alignment constants");
     NSArray *symbols = @[@"cpu", @"memorychip", @"square.3.layers.3d", @"arrow.up.arrow.down"];
     for (PUMetric i = PUCPU; i < PUMetricCount; i++) assert([PUSymbolName(i) isEqual:symbols[i]]);
     assert([PUValue(PUCPU, -1) isEqual:@"—"] && [PUValue(PUCPU, .49) isEqual:@"<1%"]);

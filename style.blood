@@ -16,7 +16,7 @@ priv fn accent(metric: u32) -> Object needs { Control } {
 }
 
 priv const LEFT: i64 = 0
-// NSTextAlignment uses the iOS values on arm64 macOS.
+// Keep layout and cache keys independent of AppKit’s per-architecture values.
 priv const CENTER: i64 = 1
 priv const RIGHT: i64 = 2
 priv const SOURCE_OVER: u64 = 2
@@ -73,6 +73,23 @@ priv fn font(size: f64, weight: f64) -> Object needs { Paint } { Paint.font(Pain
 
 priv fn digits(size: f64, weight: f64) -> Object needs { Paint } { Paint.digits(Paint.fonts(), size, weight) }
 
+// Intel AppKit exchanges the numeric values for center and right.
+priv fn text_alignment(alignment: i64, cpu: std.os.CpuArch) -> i64 {
+    if cpu is .X86_64 {
+        if alignment == CENTER { return 2 }
+        if alignment == RIGHT { return 1 }
+    }
+    alignment
+}
+
+test "paragraph alignment follows the Mac ABI" {
+    assert text_alignment(LEFT, .X86_64) == 0
+    assert text_alignment(CENTER, .X86_64) == 2
+    assert text_alignment(RIGHT, .X86_64) == 1
+    assert text_alignment(CENTER, .Aarch64) == 1
+    assert text_alignment(RIGHT, .Aarch64) == 2
+}
+
 priv fn paragraph(alignment: i64) -> Object needs { AppKit, Runtime, Paint } {
     let key = match alignment {
         0 => c"puLeft"
@@ -84,7 +101,7 @@ priv fn paragraph(alignment: i64) -> Object needs { AppKit, Runtime, Paint } {
     let cls = Paint.styles()
     if get(cls, key) is .Some(style) { return style }
     let style = Runtime.new(cls)
-    Paint.align(style, alignment)
+    Paint.align(style, text_alignment(alignment, std.os.host_cpu()))
     Paint.wrap(style, 4) // NSLineBreakByTruncatingTail
     keep(cls, key, .Some(style))
     Runtime.release(style)
