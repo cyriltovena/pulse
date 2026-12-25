@@ -2,7 +2,7 @@
 
 **[Try the interactive Pulse demo →](https://pulse-mac-seven.vercel.app/)**
 
-**Your Mac’s heartbeat.** Pulse is a native macOS menu bar monitor. When your Mac slows down, point at the spike. The process list shows what was active at that moment, even if the app has since quit.
+**Your Mac’s heartbeat.** Pulse is a native macOS menu bar monitor written with [Blood](https://blood-lang.org/). When your Mac slows down, point at the spike. The process list shows what was active at that moment, even if the app has since quit.
 
 <p align="center">
   <img src="docs/pulse.png" width="464" alt="Pulse with the CPU peak selected at 10:41:36. A Swift compiler process that descended from Codex leads the list.">
