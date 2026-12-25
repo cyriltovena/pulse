@@ -127,7 +127,10 @@ Package {
             "pu_cursor_index", "pu_peak", "pu_metric", "pu_set_metric", "pu_range", "pu_set_range",
             "pu_start", "pu_end", "pu_inspect", "pu_select_peak", "pu_step", "pu_go_live",
             "pu_time_cursor",
-            "class_getInstanceSize"
+            "class_getInstanceSize",
+            "objc_retain", "NSImageRep", "setSize:", "setAlpha:", "initWithSize:", "addRepresentation:",
+            "blackColor", "pu_status_draw", "pu_status_copy", "pulse_status_trace",
+            "CGContextTranslateCTM", "CGContextScaleCTM"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

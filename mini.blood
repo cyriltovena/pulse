@@ -3,6 +3,8 @@ namespace pulse
 priv extern service CGContext {
     @objc("currentContext") fn current(cls: Object) -> Object
     @objc("CGContext") fn context(graphics: Object) -> Object
+    fn translate(ctx: Object, x: f64, y: f64) = "CGContextTranslateCTM"
+    fn scale(ctx: Object, x: f64, y: f64) = "CGContextScaleCTM"
     fn width(ctx: Object, width: f64) = "CGContextSetLineWidth"
     fn color(ctx: Object, ink: Object) = "CGContextSetStrokeColorWithColor"
     fn join(ctx: Object, style: i32) = "CGContextSetLineJoin"

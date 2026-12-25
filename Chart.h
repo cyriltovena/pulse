@@ -11,4 +11,4 @@
 - (void)refresh:(BOOL)animated;
 @end
 
-NSImage *PUStatusTrace(PUHistory *history);
+static inline NSImage *PUStatusTrace(PUHistory *history) { return (__bridge NSImage *)pulse_status_trace(PURef(history)); }
