@@ -27,28 +27,28 @@ priv extern service Nettop {
     fn local(@ptr unix: [i64], mut result: LocalClock) -> u64 = "localtime_r"
     fn decode(bytes: std.ffi.Ptr<u8>, size: u64, rows: std.ffi.Ptr<Process>, count: u64, clock: LocalClock,
               fraction: f64, out: std.ffi.MutPtr<NetCounter>, capacity: u64) -> Report = "pulse_decode_report"
-    fn rates(before: std.ffi.Ptr<NetCounter>, n: u64, now: std.ffi.MutPtr<NetCounter>, m: u64,
+    fn rates(before: Option<std.ffi.Ptr<NetCounter>>, n: u64, now: std.ffi.MutPtr<NetCounter>, m: u64,
              seconds: f64, out: std.ffi.MutPtr<Traffic>, capacity: u64) -> u64 = "pulse_traffic"
     @objc("interfaceType") fn interface(reader: Object) -> std.ffi.CStr
     @objc("readReport") fn report(reader: Object) -> Option<Object>
     @objc("stop") fn stop(reader: Object)
     @objc("appendBytes:length:") fn append(data: Object, @ptr bytes: [u8], count: u64)
-    @objc("bytes") fn traffic(data: Object) -> std.ffi.Ptr<Traffic>
-    @objc("bytes") fn previous(data: Object) -> std.ffi.Ptr<NetCounter>
+    @objc("bytes") fn traffic(data: Object) -> Option<std.ffi.Ptr<Traffic>>
+    @objc("bytes") fn previous(data: Object) -> Option<std.ffi.Ptr<NetCounter>>
     @objc("mutableBytes") fn counters(data: Object) -> std.ffi.MutPtr<NetCounter>
     @objc("mutableBytes") fn output(data: Object) -> std.ffi.MutPtr<Traffic>
     @objc("initWithData:") fn sample(obj: Object, data: Object) -> Object
     @c_symbol("pu_reap") fn reap() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("pu_init_traffic") fn init_traffic() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
     @c_symbol("pu_traffic_count") fn traffic_count() -> std.ffi.CFn<fn(Object, Selector) -> u64>
-    @c_symbol("pu_traffic_rows") fn rows() -> std.ffi.CFn<fn(Object, Selector) -> std.ffi.Ptr<Traffic>>
+    @c_symbol("pu_traffic_rows") fn rows() -> std.ffi.CFn<fn(Object, Selector) -> Option<std.ffi.Ptr<Traffic>>>
     @c_symbol("pu_rates_for") fn rates_for() -> std.ffi.CFn<fn(Object, Selector, move Process) -> Traffic>
     @c_symbol("pu_interface_type") fn interface_type() -> std.ffi.CFn<fn(Object, Selector) -> std.ffi.CStr>
     @c_symbol("pu_start_monitor") fn start_monitor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
     @c_symbol("pu_stop_monitor") fn stop_monitor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
     @c_symbol("pu_close_monitor") fn close_monitor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
     @c_symbol("pu_read_report") fn read_report() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
-    @c_symbol("pu_read_traffic") fn read_traffic() -> std.ffi.CFn<fn(Object, Selector, std.ffi.Ptr<Process>, u64, f64, f64) -> Option<Object>>
+    @c_symbol("pu_read_traffic") fn read_traffic() -> std.ffi.CFn<fn(Object, Selector, Option<std.ffi.Ptr<Process>>, u64, f64, f64) -> Option<Object>>
 }
 
 priv fn register_traffic() needs { Runtime, AppKit, Nettop } {
@@ -80,9 +80,9 @@ pub fn init_traffic(this: Object, cmd: Selector, data: Object) -> Option<Object>
 }
 
 @c_fn("pu_traffic_rows")
-pub fn traffic_rows(this: Object, cmd: Selector) -> std.ffi.Ptr<Traffic> {
+pub fn traffic_rows(this: Object, cmd: Selector) -> Option<std.ffi.Ptr<Traffic>> {
     provide { Runtime, AppKit, Nettop } {
-        let data = get(this, c"puRates") ?? return std.ffi.Ptr.null<Traffic>()
+        let data = get(this, c"puRates") ?? return .None
         Nettop.traffic(data)
     }
 }
@@ -100,7 +100,7 @@ pub fn rates_for(this: Object, cmd: Selector, move process: Process) -> Traffic 
     provide { Runtime, AppKit, Nettop, NS, std.Unsafe } {
         let missing = Traffic { down: -1.0, up: -1.0, pid: 0, start: 0 }
         let data = get(this, c"puRates") ?? return missing
-        let rates = Nettop.traffic(data)
+        let rates = Nettop.traffic(data) ?? return missing
         for i in 0..NS.length(data) / std.mem.size_of<Traffic>() {
             let item = rates.read_at(i)
             if item.pid == process.pid && item.start == process.start { return item }
@@ -222,12 +222,13 @@ priv fn parse_traffic(bytes: Object, rows: std.ffi.Ptr<Process>, n: u64, wall: f
 }
 
 @c_fn("pu_read_traffic")
-pub fn read_traffic(this: Object, cmd: Selector, rows: std.ffi.Ptr<Process>, n: u64, wall: f64, seconds: f64) -> Option<Object> {
+pub fn read_traffic(this: Object, cmd: Selector, rows: Option<std.ffi.Ptr<Process>>, n: u64, wall: f64, seconds: f64) -> Option<Object> {
     provide { Runtime, AppKit, Nettop, Registry, NS, std.Unsafe } {
         let bytes = Nettop.report(this)
         let current = NS.empty_data(NS.buffers())
-        let report = if bytes is .Some(body) { parse_traffic(body, rows, n, wall, current) }
-                     else { Report { count: 0, offset: 0.0, stamped: false } }
+        let report = if bytes is .Some(body) && rows is .Some(records) && n > 0 {
+            parse_traffic(body, records, n, wall, current)
+        } else { Report { count: 0, offset: 0.0, stamped: false } }
         let data = record_data<Monitor>(this)
         let state = data.read()
         // Restart only on repeated stale timestamps, not on valid empty reports.
@@ -241,11 +242,11 @@ pub fn read_traffic(this: Object, cmd: Selector, rows: std.ffi.Ptr<Process>, n: 
         }
         let interval = seconds + report.offset - state.offset
         let duration = if seconds == 0.0 || interval <= 0.0 || interval > GAP_SECONDS { 0.0 } else { interval }
-        let prior = get(this, c"puPrevious") ?? NS.empty_data(NS.buffers())
-        let prior_count = NS.length(prior) / std.mem.size_of<NetCounter>()
-        NS.resize_data(current, report.count * std.mem.size_of<NetCounter>())
+        let (before, prior_count): (Option<std.ffi.Ptr<NetCounter>>, u64) = if get(this, c"puPrevious") is .Some(buffer) {
+            (Nettop.previous(buffer), NS.length(buffer) / std.mem.size_of<NetCounter>())
+        } else { (.None, 0) }
         let rates = NS.buffer(NS.buffers(), report.count * std.mem.size_of<Traffic>())
-        let measured = Nettop.rates(Nettop.previous(prior), prior_count, Nettop.counters(current), report.count,
+        let measured = Nettop.rates(before, prior_count, Nettop.counters(current), report.count,
                                     duration, Nettop.output(rates), report.count)
         state.offset = report.offset
         data.write(state)

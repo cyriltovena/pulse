@@ -48,7 +48,7 @@ priv extern service Sockets {
     @objc("indexSet") fn indices(cls: Object) -> Object
     @objc("addIndex:") fn insert(set: Object, index: u64)
     @objc("containsIndex:") fn contains(set: Object, index: u64) -> bool
-    @c_symbol("pu_init_ports") fn init_ports() -> std.ffi.CFn<fn(Object, Selector, std.ffi.Ptr<Process>, u64) -> Option<Object>>
+    @c_symbol("pu_init_ports") fn init_ports() -> std.ffi.CFn<fn(Object, Selector, Option<std.ffi.Ptr<Process>>, u64) -> Option<Object>>
     @c_symbol("pu_checked") fn checked() -> std.ffi.CFn<fn(Object, Selector) -> u64>
     @c_symbol("pu_checked_owner") fn checked_owner() -> std.ffi.CFn<fn(Object, Selector, u64) -> bool>
     @c_symbol("pu_port_owner") fn port_owner() -> std.ffi.CFn<fn(Object, Selector) -> u32>
@@ -66,7 +66,7 @@ priv fn register_ports() needs { Runtime, AppKit, Sockets } {
     method(port, c"binding", Sockets.port_binding().raw(), c"C@:")
     Runtime.register(port)
     let cls = Runtime.subclass(Runtime.object(), c"PUPortSample", 0)
-    method(cls, c"initWithRows:count:", Sockets.init_ports().raw(), c"@@:^{pulse_Process=IIQQQdII}Q")
+    method(cls, c"initWithRows:count:", Sockets.init_ports().raw(), c"@@:r^{pulse_Process=IIQQQdII}Q")
     method(cls, c"ports", Runtime.property().raw(), c"@@:")
     method(cls, c"checked", Sockets.checked().raw(), c"Q@:")
     method(cls, c"checkedOwnerAt:", Sockets.checked_owner().raw(), c"B@:Q")
@@ -126,9 +126,10 @@ priv fn scan_files(pid: i32, mut files: Vec<FileDescriptor>) -> u64 needs { Sock
     0
 }
 
-priv fn scan_ports(rows: std.ffi.Ptr<Process>, count: u64, checked: Object) -> Vec<BoundPort>
+priv fn scan_ports(rows: Option<std.ffi.Ptr<Process>>, count: u64, checked: Object) -> Vec<BoundPort>
         needs { Darwin, Sockets, std.Unsafe } {
     let list: Vec<BoundPort> = []
+    let records = rows ?? return list
     let files = file_buffer(256)
     let socket = empty_socket()
     let size = std.mem.size_of<SocketInfo>().to_i32()
@@ -136,7 +137,7 @@ priv fn scan_ports(rows: std.ffi.Ptr<Process>, count: u64, checked: Object) -> V
     let deadline = Sockets.now(8) + 40000000
     for i in 0..count {
         if Sockets.now(8) >= deadline { break }
-        let row = rows.read_at(i)
+        let row = records.read_at(i)
         let pid = row.pid.to_i32()
         let n = scan_files(pid, mut files)
         if n == 0 { continue }
@@ -166,7 +167,7 @@ priv fn scan_ports(rows: std.ffi.Ptr<Process>, count: u64, checked: Object) -> V
 }
 
 @c_fn("pu_init_ports")
-pub fn init_ports(this: Object, cmd: Selector, rows: std.ffi.Ptr<Process>, count: u64) -> Option<Object> {
+pub fn init_ports(this: Object, cmd: Selector, rows: Option<std.ffi.Ptr<Process>>, count: u64) -> Option<Object> {
     provide { Runtime, AppKit, NS, Darwin, Sockets, std.Unsafe } {
         let sample = Runtime.init(this, Runtime.named(c"PUPortSample")) ?? return .None
         let checked = Sockets.indices(Sockets.sets())

@@ -253,6 +253,9 @@ static void testTrafficClock(void) {
     assert(![reader read:&target count:1 wall:midnight+3 seconds:1] && stopped);
     report = [header stringByAppendingString:@"00:00:04.000000,app.42,160,250,\n"];
     assert(![reader read:&target count:1 wall:midnight+4 seconds:1].count);
+    assert(![reader read:NULL count:0 wall:midnight+4 seconds:1] && !blood_last_trap_code());
+    report = [header stringByAppendingString:@"00:00:05.000000,app.42,190,270,\n"];
+    assert(![reader read:&target count:1 wall:midnight+5 seconds:1].count && !blood_last_trap_code());
     puts("PASS  Network clock rollover, stale reports, restart and fresh baseline");
 }
 
@@ -508,6 +511,22 @@ static void capture(NSView *view, NSString *name) {
 @interface PUTrafficSample (Test)
 - (instancetype)initWithData:(NSData *)data;
 @end
+
+static void testEmptyNetworkData(void) {
+    // Foundation can return NULL or a non-null pointer for a zero-byte buffer.
+    for (NSData *data in @[[NSData data], [NSMutableData data]]) {
+        PUTrafficSample *sample = [[NSClassFromString(@"PUTrafficSample") alloc] initWithData:data];
+        assert(sample && !sample.count);
+        assert(sample.rows == data.bytes && !blood_last_trap_code());
+        pulse_Traffic rate = [sample ratesFor:(pulse_Process){.pid = 42, .start = 11}];
+        assert(rate.down < 0 && rate.up < 0 && !blood_last_trap_code());
+    }
+    PUPortSample *ports = [[NSClassFromString(@"PUPortSample") alloc] initWithRows:NULL count:0];
+    assert(ports && !ports.checked && !ports.ports.count && !blood_last_trap_code());
+    PUTrafficReader *reader = [NSClassFromString(@"PUTrafficReader") new];
+    assert(![reader read:NULL count:0 wall:1 seconds:1] && !blood_last_trap_code());
+    puts("PASS  Empty port and traffic buffers preserve unavailable rates");
+}
 
 static PUTrafficSample *demoTraffic(pulse_Sample s) {
     pulse_Traffic rates[] = {
@@ -1505,6 +1524,7 @@ int main(int argc, char **argv) {
         testLocalEngine();
         testSocketLayout();
         testPorts();
+        testEmptyNetworkData();
         testTrafficClock();
         testTraffic();
         [NSApplication sharedApplication];
