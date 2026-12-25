@@ -12,6 +12,10 @@ priv extern service NS {
     @objc("objectForKey:") fn get(dict: Object, key: Object) -> Option<Object>
     @objc("setObject:forKey:") fn put(dict: Object, value: Object, key: Object)
     @objc("allValues") fn values(dict: Object) -> Object
+    @objc("doubleValue") fn double(number: Object) -> f64
+    @objc("UTF8String") fn string_bytes(string: Object) -> std.ffi.Ptr<u8>
+    @objc_class("NSMutableData") fn buffers() -> Object
+    @objc("data") fn empty_data(cls: Object) -> Object
     @objc_class("NSData") fn data() -> Object
     @objc_class("NSNumber") fn numbers() -> Object
     @objc("numberWithUnsignedLongLong:") fn number(cls: Object, n: u64) -> Object

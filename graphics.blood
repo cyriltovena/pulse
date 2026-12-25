@@ -1,0 +1,369 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct GPUDevice {
+    id: u64
+    cores: u64
+    busy: f64
+    renderer: f64
+    tiler: f64
+    memory: f64
+    allocated: f64
+}
+
+@repr(C) @derive(Copy)
+priv struct GPUUsage { start: u64, rate: f64, pid: u32 }
+
+// A baseline belongs to exactly one read interval. Keep the unprocessed
+// driver counters out of the 15-minute history.
+@repr(C) @derive(Copy)
+priv struct GPUBaseline { name: Object, counters: Object, start: u64, valid: bool }
+
+priv extern service Accelerator {
+    fn matching(name: std.ffi.CStr) -> Option<Object> = "IOServiceMatching"
+    fn services(port: u32, matching: Object, mut iterator: u32) -> i32 = "IOServiceGetMatchingServices"
+    fn id(entry: u32, mut value: u64) -> i32 = "IORegistryEntryGetRegistryEntryID"
+    @objc("appendBytes:length:") fn append(data: Object, point: GPUCounter, length: u64)
+    @objc("bytes") fn bytes(data: Object) -> std.ffi.Ptr<GPUCounter>
+    fn elapsed(a: std.ffi.Ptr<GPUCounter>, n: u64, b: std.ffi.Ptr<GPUCounter>, m: u64, seconds: f64) -> f64 = "pulse_gpu_time"
+    @c_symbol("pu_gpu_id") fn gpu_id() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_gpu_cores") fn gpu_cores() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_gpu_busy") fn gpu_busy() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_gpu_renderer") fn gpu_renderer() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_gpu_tiler") fn gpu_tiler() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_gpu_memory") fn gpu_memory() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_gpu_allocated") fn gpu_allocated() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_gpu_pid") fn gpu_pid() -> std.ffi.CFn<fn(Object, Selector) -> u32>
+    @c_symbol("pu_gpu_start") fn gpu_start() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_gpu_rate") fn gpu_rate() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_gpu_busiest") fn gpu_busiest() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_gpu_device") fn gpu_device() -> std.ffi.CFn<fn(Object, Selector, u64) -> Option<Object>>
+    @c_symbol("pu_gpu_process") fn process() -> std.ffi.CFn<fn(Object, Selector, move Process) -> f64>
+    @c_symbol("pu_read_graphics") fn read_graphics() -> std.ffi.CFn<fn(Object, Selector, f64) -> Object>
+}
+
+priv fn register_graphics() needs { Runtime, AppKit, Accelerator } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUGPUDevice", 0)
+    add_storage<GPUDevice>(cls, c"_puDevice")
+    method(cls, c"identifier", Accelerator.gpu_id().raw(), c"Q@:")
+    method(cls, c"model", Runtime.property().raw(), c"@@:")
+    method(cls, c"cores", Accelerator.gpu_cores().raw(), c"Q@:")
+    method(cls, c"busy", Accelerator.gpu_busy().raw(), c"d@:")
+    method(cls, c"renderer", Accelerator.gpu_renderer().raw(), c"d@:")
+    method(cls, c"tiler", Accelerator.gpu_tiler().raw(), c"d@:")
+    method(cls, c"memory", Accelerator.gpu_memory().raw(), c"d@:")
+    method(cls, c"allocated", Accelerator.gpu_allocated().raw(), c"d@:")
+    register_record(cls, c"_puDevice")
+
+    cls = Runtime.subclass(Runtime.object(), c"PUGPUUsage", 0)
+    add_storage<GPUUsage>(cls, c"_puUsage")
+    method(cls, c"pid", Accelerator.gpu_pid().raw(), c"I@:")
+    method(cls, c"start", Accelerator.gpu_start().raw(), c"Q@:")
+    method(cls, c"name", Runtime.property().raw(), c"@@:")
+    method(cls, c"millisecondsPerSecond", Accelerator.gpu_rate().raw(), c"d@:")
+    register_record(cls, c"_puUsage")
+
+    cls = Runtime.subclass(Runtime.object(), c"PUGPUBaseline", 0)
+    add_storage<GPUBaseline>(cls, c"_puBaseline")
+    register_record(cls, c"_puBaseline")
+
+    cls = Runtime.subclass(Runtime.object(), c"PUGPUSample", 0)
+    add_storage<f64>(cls, c"_puBusiest")
+    method(cls, c"devices", Runtime.property().raw(), c"@@:")
+    method(cls, c"owners", Runtime.property().raw(), c"@@:")
+    method(cls, c"busiest", Accelerator.gpu_busiest().raw(), c"d@:")
+    method(cls, c"deviceWithID:", Accelerator.gpu_device().raw(), c"@@:Q")
+    method(cls, c"timeFor:", Accelerator.process().raw(), c"d@:{pulse_Process=IIQQQdII}")
+    register_record(cls, c"_puBusiest")
+
+    cls = Runtime.subclass(Runtime.object(), c"PUGPUReader", 0)
+    method(cls, c"readWithInterval:", Accelerator.read_graphics().raw(), c"@@:d")
+    Runtime.register(cls)
+}
+
+@c_fn("pu_gpu_id")
+pub fn gpu_id(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUDevice>(this).read().id }
+}
+
+@c_fn("pu_gpu_cores")
+pub fn gpu_cores(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUDevice>(this).read().cores }
+}
+
+@c_fn("pu_gpu_busy")
+pub fn gpu_busy(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUDevice>(this).read().busy }
+}
+
+@c_fn("pu_gpu_renderer")
+pub fn gpu_renderer(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUDevice>(this).read().renderer }
+}
+
+@c_fn("pu_gpu_tiler")
+pub fn gpu_tiler(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUDevice>(this).read().tiler }
+}
+
+@c_fn("pu_gpu_memory")
+pub fn gpu_memory(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUDevice>(this).read().memory }
+}
+
+@c_fn("pu_gpu_allocated")
+pub fn gpu_allocated(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUDevice>(this).read().allocated }
+}
+
+@c_fn("pu_gpu_pid")
+pub fn gpu_pid(this: Object, cmd: Selector) -> u32 {
+    provide { Runtime, std.Unsafe } { record_data<GPUUsage>(this).read().pid }
+}
+
+@c_fn("pu_gpu_start")
+pub fn gpu_start(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUUsage>(this).read().start }
+}
+
+@c_fn("pu_gpu_rate")
+pub fn gpu_rate(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<GPUUsage>(this).read().rate }
+}
+
+@c_fn("pu_gpu_busiest")
+pub fn gpu_busiest(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<f64>(this).read() }
+}
+
+@c_fn("pu_gpu_device")
+pub fn gpu_device(this: Object, cmd: Selector, identifier: u64) -> Option<Object> {
+    provide { Device, NS } {
+        let devices = Device.devices(this)
+        for i in 0..NS.count(devices) {
+            let item = NS.at(devices, i)
+            if Device.id(item) == identifier { return .Some(item) }
+        }
+        .None
+    }
+}
+
+@c_fn("pu_gpu_process")
+pub fn gpu_process(this: Object, cmd: Selector, move process: Process) -> f64 {
+    provide { NS, Rows } {
+        if process.start == 0 { return -1.0 }
+        let usage = NS.get(Rows.owners(this), number(process.pid.to_u64())) ?? return -1.0
+        if Rows.start(usage) == process.start { Rows.gpu(usage) } else { -1.0 }
+    }
+}
+
+priv fn registry_value(entry: u32, key: std.ffi.CStr) -> Option<Object> needs { Runtime, AppKit, Registry } {
+    let value = Registry.property(entry, text(key), 0, 0) ?? return .None
+    .Some(Runtime.autorelease(value))
+}
+
+priv fn bounded(value: Option<Object>, maximum: f64) -> f64 needs { NS, Registry } {
+    let n = value ?? return -1.0
+    if !Registry.is_kind(n, NS.numbers()) { return -1.0 }
+    let v = NS.double(n)
+    if v >= 0.0 && v <= maximum { v } else { -1.0 }
+}
+
+priv fn hardware(gpu: u32, id: u64) -> Object needs { Runtime, NS, AppKit, Registry, Collections, std.Unsafe } {
+    let model = registry_value(gpu, c"model")
+    let name = if model is .Some(m) && Registry.is_kind(m, AppKit.string()) && NS.length(m) > 0 { m } else { text(c"GPU") }
+    let count = bounded(registry_value(gpu, c"gpu-core-count"), 4294967295.0)
+    let values = registry_value(gpu, c"PerformanceStatistics")
+    let stats = if values is .Some(s) && Registry.is_kind(s, Collections.dicts()) { s } else { dictionary() }
+    let device = Runtime.autorelease(Runtime.new(Runtime.named(c"PUGPUDevice")))
+    keep(device, c"model", .Some(name))
+    record_data<GPUDevice>(device).write(GPUDevice {
+        id, cores: if count > 0.0 { count.to_u64() } else { 0 },
+        busy: bounded(NS.get(stats, text(c"Device Utilization %")), 100.0),
+        renderer: bounded(NS.get(stats, text(c"Renderer Utilization %")), 100.0),
+        tiler: bounded(NS.get(stats, text(c"Tiler Utilization %")), 100.0),
+        memory: bounded(NS.get(stats, text(c"In use system memory")), std.f64.MAX),
+        allocated: bounded(NS.get(stats, text(c"Alloc system memory")), std.f64.MAX)
+    })
+    device
+}
+
+// IOUserClientCreator is "pid <decimal>, <short name>". Only a positive
+// pid_t and a name of at most MAXCOMLEN bytes may enter the cache.
+priv fn parse_creator(line: [u8]) -> (u64, u64) {
+    if line.len() < 7 || line[0..4] != b"pid " { return (0, 0) }
+    let i: u64 = 4
+    let pid: u64 = 0
+    while i < line.len() && line[i] >= '0' && line[i] <= '9' {
+        pid = pid * 10 + (line[i] - '0').to_u64()
+        if pid > 2147483647 { return (0, 0) }
+        i += 1
+    }
+    if pid == 0 || i + 2 > line.len() || line[i] != ',' || line[i + 1] != ' ' { return (0, 0) }
+    (pid, i + 2)
+}
+
+priv fn client_identity(client: u32) -> Option<Object>
+        needs { Runtime, NS, AppKit, Registry, Collections, std.Unsafe } {
+    let creator = registry_value(client, c"IOUserClientCreator") ?? return .None
+    if !Registry.is_kind(creator, AppKit.string()) { return .None }
+    let bytes = NS.string_bytes(creator)
+    if bytes.is_null() { return .None }
+    let line: [u8; 33] = [0; 33]
+    let n: u64 = 0
+    while n < line.len() {
+        let ch = bytes.read_at(n)
+        if ch == 0 { break }
+        line[n] = ch
+        n += 1
+    }
+    let (pid, first) = parse_creator(line[0..n])
+    if pid == 0 { return .None }
+    let name: Option<Object> = if n > first && n - first <= 16 { utf8_string(line[first..n]) } else { .None }
+    .Some(objects([number(pid), name ?? text(c"GPU client")]))
+}
+
+priv fn baseline(groups: Object, key: Object, owner: Object) -> Object
+        needs { Runtime, NS, AppKit, std.Unsafe } {
+    if NS.get(groups, key) is .Some(group) { return group }
+    let group = Runtime.new(Runtime.named(c"PUGPUBaseline"))
+    let name = NS.at(owner, 1)
+    let counters = NS.empty_data(NS.buffers())
+    keep(group, c"name", .Some(name))
+    keep(group, c"counters", .Some(counters))
+    record_data<GPUBaseline>(group).write(GPUBaseline { name, counters, start: 0, valid: true })
+    NS.put(groups, group, key)
+    Runtime.release(group)
+    group
+}
+
+priv fn add_counters(id: u64, apps: Object, counters: Object) -> bool
+        needs { NS, AppKit, Registry, Collections, Accelerator } {
+    let key = text(c"accumulatedGPUTime")
+    for i in 0..NS.count(apps) {
+        let app = NS.at(apps, i)
+        if !Registry.is_kind(app, Collections.dicts()) { return false }
+        let value = NS.get(app, key) ?? return false
+        if !Registry.is_kind(value, NS.numbers()) || NS.compare(value, number(0)) < 0 { return false }
+        Accelerator.append(counters, GPUCounter { client: id, nanos: NS.unsigned(value) }, std.mem.size_of<GPUCounter>())
+    }
+    true
+}
+
+// An IOUserClient registry ID identifies one lifetime. Cache its creator,
+// but read AppUsage and the process start time again on every tick.
+priv fn add_client(client: u32, groups: Object, previous: Object, current: Object)
+        needs { Runtime, NS, AppKit, Registry, Collections, Accelerator, std.Unsafe } {
+    let apps = registry_value(client, c"AppUsage") ?? return
+    if !Registry.is_kind(apps, Collections.arrays()) || NS.count(apps) == 0 { return }
+    let id: u64 = 0
+    let known = Accelerator.id(client, mut id) == 0
+    let cached: Option<Object> = if known { NS.get(previous, number(id)) } else { .None }
+    let owner = cached ?? (client_identity(client) ?? return)
+    let group = baseline(groups, NS.at(owner, 0), owner)
+    if known { NS.put(current, owner, number(id)) }
+    let data = record_data<GPUBaseline>(group)
+    let state = data.read()
+    if state.valid && (!known || !add_counters(id, apps, state.counters)) {
+        state.valid = false
+        data.write(state)
+    }
+}
+
+priv fn gpu_delta(previous: Option<Object>, now: GPUBaseline, seconds: f64) -> f64
+        needs { Runtime, AppKit, NS, Accelerator, std.Unsafe } {
+    let source = previous ?? return -1.0
+    let prior = record_data<GPUBaseline>(source).read()
+    if !now.valid || !prior.valid || now.start != prior.start || !AppKit.equal(now.name, prior.name) { return -1.0 }
+    let n = NS.length(prior.counters)
+    if n == 0 || n != NS.length(now.counters) { return -1.0 }
+    let count = n / std.mem.size_of<GPUCounter>()
+    Accelerator.elapsed(Accelerator.bytes(prior.counters), count, Accelerator.bytes(now.counters), count, seconds)
+}
+
+priv fn gpu_owners(groups: Object, previous: Object, seconds: f64) -> Object
+        needs { Runtime, NS, AppKit, Accelerator, Darwin, Network, std.Unsafe } {
+    let keys = Network.keys(groups)
+    let owners = dictionary()
+    for i in 0..NS.count(keys) {
+        let key = NS.at(keys, i)
+        let pid = NS.unsigned(key).to_u32()
+        let group = NS.get(groups, key) ?? continue
+        let data = record_data<GPUBaseline>(group)
+        let state = data.read()
+        if process_usage(pid.to_i32()) is .Some(usage) {
+            state.start = usage.start
+            data.write(state)
+        }
+        // A protected process may own a GPU client. The driver can report
+        // a rate, but a missing start time never authorizes a PID-only join.
+        let rate = gpu_delta(NS.get(previous, key), state, seconds)
+        let item = Runtime.new(Runtime.named(c"PUGPUUsage"))
+        record_data<GPUUsage>(item).write(GPUUsage { start: state.start, rate, pid })
+        keep(item, c"name", .Some(state.name))
+        NS.put(owners, item, key)
+        Runtime.release(item)
+    }
+    owners
+}
+
+priv fn read_cards(devices: Object, groups: Object, previous: Object, seen: Object) -> f64
+        needs { Runtime, AppKit, NS, Registry, Collections, Accelerator, Device, std.Unsafe } {
+    let matching = Accelerator.matching(c"IOAccelerator") ?? return -1.0
+    let services: u32 = 0
+    if Accelerator.services(Registry.main_port().read(), matching, mut services) != 0 { return -1.0 }
+    let busiest: f64 = -1.0
+    while true {
+        let gpu = Registry.next(services)
+        if gpu == 0 { break }
+        let id: u64 = 0
+        if Accelerator.id(gpu, mut id) == 0 {
+            let device = hardware(gpu, id)
+            NS.add(devices, device)
+            busiest = std.num.max(busiest, Device.busy(device))
+        }
+        let clients: u32 = 0
+        if Registry.children(gpu, c"IOService", mut clients) == 0 {
+            while true {
+                let client = Registry.next(clients)
+                if client == 0 { break }
+                add_client(client, groups, previous, seen)
+                let _ = Registry.release(client)
+            }
+            let _ = Registry.release(clients)
+        }
+        let _ = Registry.release(gpu)
+    }
+    let _ = Registry.release(services)
+    busiest
+}
+
+@c_fn("pu_read_graphics")
+pub fn read_graphics(this: Object, cmd: Selector, seconds: f64) -> Object {
+    provide { Runtime, AppKit, NS, Registry, Collections, Accelerator, Device, Darwin, Network, History, std.Unsafe } {
+        let devices = array()
+        let groups = dictionary()
+        let seen = dictionary()
+        let clients = get(this, c"puClients") ?? dictionary()
+        let previous = get(this, c"puGroups") ?? dictionary()
+        let busiest = read_cards(devices, groups, clients, seen)
+        let owners = gpu_owners(groups, previous, seconds)
+        keep(this, c"puClients", .Some(seen))
+        keep(this, c"puGroups", .Some(groups))
+        let sample = Runtime.autorelease(Runtime.new(Runtime.named(c"PUGPUSample")))
+        record_data<f64>(sample).write(busiest)
+        keep(sample, c"devices", .Some(Runtime.autorelease(History.copy(devices))))
+        keep(sample, c"owners", .Some(Runtime.autorelease(History.copy(owners))))
+        sample
+    }
+}
+
+test "GPU attribution rejects invalid creator strings and out-of-range process IDs" {
+    assert parse_creator(b"pid 123, WindowServer") == (123, 9)
+    assert parse_creator(b"pid 2147483647, ") == (2147483647, 16)
+    assert parse_creator(b"pid 0, app") == (0, 0)
+    assert parse_creator(b"pid 2147483648, app") == (0, 0)
+    assert parse_creator(b"pid -12, app") == (0, 0)
+    assert parse_creator(b"pid 12 app") == (0, 0)
+    assert parse_creator(b"owner 19, app") == (0, 0)
+}

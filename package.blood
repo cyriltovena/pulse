@@ -130,7 +130,12 @@ Package {
             "class_getInstanceSize",
             "objc_retain", "NSImageRep", "setSize:", "setAlpha:", "initWithSize:", "addRepresentation:",
             "blackColor", "pu_status_draw", "pu_status_copy", "pulse_status_trace",
-            "CGContextTranslateCTM", "CGContextScaleCTM"
+            "CGContextTranslateCTM", "CGContextScaleCTM",
+            "doubleValue", "UTF8String", "NSMutableData", "data", "IOServiceMatching",
+            "IOServiceGetMatchingServices", "IORegistryEntryGetRegistryEntryID", "appendBytes:length:",
+            "pu_gpu_id", "pu_gpu_cores", "pu_gpu_busy", "pu_gpu_renderer", "pu_gpu_tiler", "pu_gpu_memory",
+            "pu_gpu_allocated", "pu_gpu_pid", "pu_gpu_start", "pu_gpu_rate", "pu_gpu_busiest",
+            "pu_gpu_device", "pu_gpu_process", "pu_read_graphics"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]
