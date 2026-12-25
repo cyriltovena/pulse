@@ -18,6 +18,7 @@ priv extern service Nettop {
     fn actions(mut files: u64) -> i32 = "posix_spawn_file_actions_init"
     fn free_actions(mut files: u64) -> i32 = "posix_spawn_file_actions_destroy"
     fn redirect(mut files: u64, fd: i32, target: i32) -> i32 = "posix_spawn_file_actions_adddup2"
+    fn keep_open(mut files: u64, fd: i32) -> i32 = "posix_spawn_file_actions_addinherit_np"
     fn open(mut files: u64, fd: i32, path: std.ffi.CStr, flags: i32, mode: u16) -> i32 = "posix_spawn_file_actions_addopen"
     fn attributes(mut attrs: u64) -> i32 = "posix_spawnattr_init"
     fn free_attributes(mut attrs: u64) -> i32 = "posix_spawnattr_destroy"
@@ -120,13 +121,22 @@ pub fn rates_for(this: Object, cmd: Selector, move process: Process) -> Traffic 
 pub fn interface_type(this: Object, cmd: Selector) -> std.ffi.CStr { c"external" }
 
 // A worker must not fork while AppKit holds Objective-C runtime locks.
-// Spawn directly with only the three standard descriptors and a fixed environment.
+// Spawn directly with explicit file actions and a fixed environment.
 priv fn spawn_nettop(output: i32, interface: std.ffi.CStr) -> i32 needs { Nettop } {
     let files: u64 = 0
     if Nettop.actions(mut files) != 0 { return -1 }
     defer { let _ = Nettop.free_actions(mut files) }
+
+    // nettop watches stdin even in log mode. EOF keeps that event source
+    // ready forever. Give nettop both ends of an empty pipe so stdin stays
+    // idle even after Pulse exits. The separate output pipe still delivers SIGPIPE.
+    let idle: [i32; 2] = [-1, -1]
+    if Nettop.pipe(mut idle) != 0 { return -1 }
+    defer { let _ = Nettop.close(idle[0]) }
+    defer { let _ = Nettop.close(idle[1]) }
     if Nettop.redirect(mut files, output, 1) != 0 ||
-       Nettop.open(mut files, 0, c"/dev/null", 0, 0) != 0 ||
+       Nettop.redirect(mut files, idle[0], 0) != 0 ||
+       Nettop.keep_open(mut files, idle[1]) != 0 ||
        Nettop.open(mut files, 2, c"/dev/null", 1, 0) != 0 { return -1 }
 
     let attrs: u64 = 0

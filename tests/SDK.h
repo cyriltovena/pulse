@@ -92,7 +92,7 @@ CHECK_FIELD(pulse_LocalClock, hour, struct tm, tm_hour);
 _Static_assert(sizeof(time_t) == 8 && sizeof(struct pollfd) == 8 && offsetof(struct pollfd, events) == 4 &&
                offsetof(struct pollfd, revents) == 6 && POLLIN == 1, "nettop stream");
 _Static_assert(sizeof(posix_spawn_file_actions_t) == 8 && sizeof(posix_spawnattr_t) == 8 &&
-               sizeof(mode_t) == 2 && O_RDONLY == 0 && O_WRONLY == 1, "nettop file actions");
+               sizeof(mode_t) == 2 && O_WRONLY == 1, "nettop file actions");
 _Static_assert((POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK) == 0x400c &&
                sizeof(sigset_t) == 4 && (1U << (SIGPIPE - 1)) == 0x1000, "nettop signal handling");
 _Static_assert(F_SETFD == 2 && FD_CLOEXEC == 1 &&
