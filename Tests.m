@@ -62,14 +62,21 @@ static PUButton *button(NSView *view, NSString *label);
 
 @interface Pulse (Test)
 - (NSMenu *)options;
-@end
-@interface PUTestPulse : Pulse
-@property(nonatomic) PULoginStub *loginService;
-@end
-@implementation PUTestPulse
+- (PULoginStub *)loginService;
 @end
 
-static void testLogin(PUTestPulse *app) {
+static Pulse *testDelegate(void) {
+    PULoginStub *service = [PULoginStub new];
+    Class cls = testSubclass(@"Pulse", "PUTestPulse");
+    overrideMethod(cls, "loginService", ^PULoginStub *(id self) {
+        (void)self;
+        return service;
+    });
+    objc_registerClassPair(cls);
+    return [cls new];
+}
+
+static void testLogin(Pulse *app) {
     PULoginStub *service = app.loginService;
     assert([service isKindOfClass:PULoginStub.class]);
     NSMenu *menu = app.options;
@@ -1472,8 +1479,7 @@ int main(int argc, char **argv) {
         testTrafficGroups();
         testLiveRows();
         testScaleTransition();
-        PUTestPulse *app = [PUTestPulse new];
-        app.loginService = [PULoginStub new];
+        Pulse *app = testDelegate();
         NSApp.delegate = app;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (images ? 32 : 2) * NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{

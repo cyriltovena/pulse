@@ -46,8 +46,7 @@ priv fn option(menu: Object, target: Object, label: std.ffi.CStr, action: std.ff
     item
 }
 
-@export("pulse_menu")
-pub fn menu(move menu: Object, move button: Object, move target: Object) -> MenuItems needs { AppKit, Menu } {
+priv fn menu(menu: Object, button: Object, target: Object) -> MenuItems needs { AppKit, Menu } {
     AppKit.title(button, text(c" —"))
     AppKit.target(button, target)
     AppKit.action(button, AppKit.selector(c"toggle:"))
@@ -68,16 +67,14 @@ pub struct MenuState {
 }
 
 // The system can change login approval while the menu is closed.
-@export("pulse_menu_state")
-pub fn menu_state(items: MenuItems, state: MenuState) needs { AppKit, Menu } {
+priv fn menu_state(items: MenuItems, state: MenuState) needs { AppKit, Menu } {
     Menu.state(items.login, if state.pending { -1 } else if state.enabled { 1 } else { 0 })
     AppKit.title(items.login, text(if state.pending { c"Open at Login · Approval Needed" } else { c"Open at Login" }))
     AppKit.hidden(items.settings, !state.pending && !state.needs_settings)
     Menu.state(items.docker, if state.docker { 1 } else { 0 })
 }
 
-@export("pulse_popup")
-pub fn popup(move menu: Object, move button: Object) needs { Menu } {
+priv fn popup(menu: Object, button: Object) needs { Menu } {
     let bounds = Menu.bounds(button)
     let point = Point { x: 0.0, y: bounds.y + bounds.height + 3.0 }
     let _ = Menu.popup(menu, .None, point, button)
@@ -90,8 +87,7 @@ priv fn panel_origin(screen: Rect, anchor: Rect, size: Size) -> Point {
     Point { x: x.round(), y: std.num.max(top, screen.y + size.height + 4.0).round() }
 }
 
-@export("pulse_toggle_panel")
-pub fn toggle_panel(move button: Object, move panel: Object, move dashboard: Object) needs { Menu } {
+priv fn toggle_panel(button: Object, panel: Object, dashboard: Object) needs { Menu } {
     if Menu.visible(panel) {
         Menu.hide(panel, .None)
         return

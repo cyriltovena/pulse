@@ -99,3 +99,10 @@ _Static_assert(NSEventModifierFlagCommand == (1 << 20) && NSEventModifierFlagCon
 _Static_assert(NSEventTypeKeyDown == 10 && NSEventTypeRightMouseUp == 4, "panel events");
 _Static_assert(NSVisualEffectMaterialHUDWindow == 13 && NSVisualEffectBlendingModeBehindWindow == 0 &&
                NSVisualEffectStateActive == 1, "legacy panel surface");
+_Static_assert((NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp) == 20 && NSImageLeft == 2, "status button");
+_Static_assert((NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel) == 128 &&
+               NSBackingStoreBuffered == 2 && NSStatusWindowLevel == 25, "status panel");
+_Static_assert((NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorFullScreenAuxiliary |
+                NSWindowCollectionBehaviorMoveToActiveSpace) == 266, "space behavior");
+_Static_assert(SMAppServiceStatusEnabled == 1 && SMAppServiceStatusRequiresApproval == 2 &&
+               SMAppServiceStatusNotFound == 3 && NSControlStateValueMixed == -1, "login service");

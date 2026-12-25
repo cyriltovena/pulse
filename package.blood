@@ -214,7 +214,23 @@ Package {
             "attributedCPU", "total", "visible", "checked", "listed",
             "NSPanel", "NSVisualEffectView", "objc_lookUpClass", "setContentView:", "setMaterial:",
             "setBlendingMode:", "type", "handleKey:", "dismissInspection", "terminate:", "sendEvent:",
-            "pu_set_dashboard", "pu_order_out", "pu_send_event"
+            "pu_set_dashboard", "pu_order_out", "pu_send_event",
+            "NSStatusBar", "systemStatusBar", "statusItemWithLength:", "button", "setImagePosition:",
+            "setImage:", "sendActionOn:", "NSMenu", "NSColorSpace", "sRGBColorSpace",
+            "initWithContentRect:styleMask:backing:defer:", "setColorSpace:", "setOpaque:",
+            "setHasShadow:", "setHidesOnDeactivate:", "setLevel:", "setCollectionBehavior:",
+            "setAcceptsMouseMovedEvents:", "setDashboard:", "currentEvent", "pinned", "setPinned:",
+            "arguments", "containsObject:", "live", "append:", "showNotice:", "monitorDocker",
+            "setMonitorDocker:", "NSUserDefaults", "standardUserDefaults", "boolForKey:",
+            "setBool:forKey:", "SMAppService", "mainAppService", "openSystemSettingsLoginItems",
+            "loginService", "status", "registerAndReturnError:", "unregisterAndReturnError:", "state",
+            "NSLog", "pu_display_frame", "pu_login_service", "pu_open_login", "pu_toggle_login",
+            "pu_menu_options", "pu_show_options", "pu_toggle_docker", "pu_toggle_status", "pu_resign_key",
+            "pu_reopen", "pu_launch", "pu_will_terminate", "pu_release_app", "_dispatch_source_type_timer",
+            "dispatch_queue_attr_make_with_qos_class", "dispatch_queue_create", "dispatch_source_create",
+            "dispatch_source_set_timer", "dispatch_set_context", "dispatch_source_set_event_handler_f",
+            "dispatch_source_set_cancel_handler_f", "dispatch_resume", "dispatch_source_cancel",
+            "dispatch_release", "displayFrame:", "pu_tick", "pu_deliver", "pu_cancel_sampler"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

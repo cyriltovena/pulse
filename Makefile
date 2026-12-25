@@ -1,8 +1,7 @@
 BLOOD ?= $(HOME)/.blood/bin/blood
 APP = build/Pulse.app/Contents
 BIN = $(APP)/MacOS/Pulse
-SOURCES = Menu.m
-HEADERS = $(SOURCES:.m=.h) GPU.h Docker.h Traffic.h Monitor.h StopPanel.h ProcessView.h Rows.h Dashboard.h Style.h Chart.h Cores.h Timeline.h Ports.h ProcessTarget.h AppKitBridge.h build/pulse.h
+HEADERS = Menu.h GPU.h Docker.h Traffic.h Monitor.h StopPanel.h ProcessView.h Rows.h Dashboard.h Style.h Chart.h Cores.h Timeline.h Ports.h ProcessTarget.h AppKitBridge.h build/pulse.h
 NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
 CLANG = xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=15.0 -Ibuild
 LIBS = build/libpulse.a -framework AppKit -framework IOKit -framework QuartzCore -framework ServiceManagement -lcurl
@@ -22,18 +21,18 @@ build/%-heart.png build/%-liquid.png build/%.icns: Makefile Icon.m Heart.metal L
 	build/icon
 	iconutil -c icns build/Pulse.iconset
 
-$(BIN): Makefile main.m $(SOURCES) $(HEADERS) build/libpulse.a Info.plist LICENSE $(NOTICES) build/Pulse.icns build/Pulse-heart.png build/Pulse-liquid.png
+$(BIN): Makefile main.m $(HEADERS) build/libpulse.a Info.plist LICENSE $(NOTICES) build/Pulse.icns build/Pulse-heart.png build/Pulse-liquid.png
 	mkdir -p $(APP)/MacOS $(APP)/Resources/Licenses/blood
 	cp Info.plist $(APP)/
 	cp build/Pulse.icns build/Pulse-heart.png build/Pulse-liquid.png $(APP)/Resources/
 	cp LICENSE $(APP)/Resources/Licenses/
 	cp $(NOTICES) $(APP)/Resources/Licenses/blood/
-	$(CLANG) -Wl,-dead_strip main.m $(SOURCES) $(LIBS) -o $@
+	$(CLANG) -Wl,-dead_strip main.m $(LIBS) -o $@
 	codesign --force --sign - build/Pulse.app
 	codesign --verify --strict build/Pulse.app
 
-build/PulseTests: Makefile Tests.m tests/SDK.h tests/Engine.h $(SOURCES) $(HEADERS) build/libpulse.a build/Pulse-heart.png build/Pulse-liquid.png
-	$(CLANG) Tests.m $(SOURCES) $(LIBS) -o $@
+build/PulseTests: Makefile Tests.m tests/SDK.h tests/Engine.h $(HEADERS) build/libpulse.a build/Pulse-heart.png build/Pulse-liquid.png
+	$(CLANG) Tests.m $(LIBS) -o $@
 
 capture: build/PulseTests
 	build/PulseTests --capture

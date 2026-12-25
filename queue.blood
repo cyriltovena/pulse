@@ -11,3 +11,79 @@ priv extern service Queue {
 priv fn main_queue() -> Object needs { Queue } {
     Object { raw: Queue.main().raw() }
 }
+
+priv extern service Timer {
+    @c_symbol("_dispatch_source_type_timer") fn type() -> std.ffi.Ptr<u8>
+    fn utility(base: u64, quality: u32, priority: i32) -> Object = "dispatch_queue_attr_make_with_qos_class"
+    fn serial(name: std.ffi.CStr, attributes: Object) -> Object = "dispatch_queue_create"
+    fn source(kind: std.ffi.Ptr<u8>, id: u64, mask: u64, queue: Object) -> Object = "dispatch_source_create"
+    fn schedule(source: Object, start: u64, interval: u64, leeway: u64) = "dispatch_source_set_timer"
+    fn context(source: Object, ptr: u64) = "dispatch_set_context"
+    fn event(source: Object, callback: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_source_set_event_handler_f"
+    fn on_cancel(source: Object, callback: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_source_set_cancel_handler_f"
+    fn resume(source: Object) = "dispatch_resume"
+    fn cancel(source: Object) = "dispatch_source_cancel"
+    fn release(source: Object) = "dispatch_release"
+    @objc("read") fn read(sampler: Object) -> Option<Object>
+    @objc("displayFrame:") fn display(delegate: Object, frame: Object)
+    @c_symbol("pu_tick") fn tick() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("pu_deliver") fn deliver() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("pu_cancel_sampler") fn cancel_sampler() -> std.ffi.CFn<fn(u64) -> ()>
+}
+
+// The serial source owns only the sampler. It releases that reference
+// after the final callback returns, including when a read is in flight.
+priv fn start_sampling(sampler: Object) -> Object needs { Runtime, Timer } {
+    let queue = Timer.serial(c"dev.cyriltovena.pulse.sampler", Timer.utility(0, 17, 0))
+    defer Timer.release(queue)
+    let timer = Timer.source(Timer.type(), 0, 0, queue)
+    Timer.context(timer, Runtime.retain(sampler).raw)
+    Timer.event(timer, Timer.tick())
+    Timer.on_cancel(timer, Timer.cancel_sampler())
+    Timer.schedule(timer, 0, 1000000000, 65000000)
+    Timer.resume(timer)
+    timer
+}
+
+@c_fn("pu_tick")
+priv fn tick(context: u64) {
+    provide { Runtime, Queue, Timer } {
+        let pool = Runtime.push()
+        defer Runtime.pop(pool)
+        let frame = Timer.read(Object { raw: context }) ?? return
+        Queue.submit(main_queue(), Runtime.retain(frame).raw, Timer.deliver())
+    }
+}
+
+@c_fn("pu_deliver")
+priv fn deliver(context: u64) {
+    provide { Runtime, Application, Registry, Timer, std.Unsafe } {
+        let pool = Runtime.push()
+        defer Runtime.pop(pool)
+        let frame = Object { raw: context }
+        defer Runtime.release(frame)
+        let delegate = Application.delegate(app()) ?? return
+        if Registry.is_kind(delegate, Runtime.named(c"Pulse")) && app_state(delegate).read().timer.raw != 0 {
+            Timer.display(delegate, frame)
+        }
+    }
+}
+
+@c_fn("pu_cancel_sampler")
+priv fn cancel_sampler(context: u64) {
+    provide { Runtime } {
+        let pool = Runtime.push()
+        defer Runtime.pop(pool)
+        Runtime.release(Object { raw: context })
+    }
+}
+
+priv fn stop_sampling(delegate: Object) needs { Runtime, Timer, std.Unsafe } {
+    let slot = app_state(delegate)
+    let state = slot.read()
+    if state.timer.raw == 0 { return }
+    Timer.cancel(state.timer)
+    Timer.release(state.timer)
+    state.timer = Object { raw: 0 }
+    slot.write(state)
+}

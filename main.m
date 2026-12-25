@@ -29,7 +29,7 @@ int main(int argc, char **argv) {
         }
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        Pulse *app = [Pulse new];
+        __attribute__((objc_precise_lifetime)) Pulse *app = [NSClassFromString(@"Pulse") new];
         NSApp.delegate = app;
         [NSApp run];
     }
