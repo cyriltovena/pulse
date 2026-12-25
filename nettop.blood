@@ -12,11 +12,6 @@ priv struct Monitor {
     stale: u32
 }
 
-priv extern service Queue {
-    fn global(priority: i64, flags: u64) -> Object = "dispatch_get_global_queue"
-    fn submit(queue: Object, context: u64, callback: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_async_f"
-}
-
 priv extern service Nettop {
     fn limit(name: i32) -> i64 = "sysconf"
     fn fork(mut fd: i32, name: u64, settings: u64, size: u64) -> i32 = "forkpty"

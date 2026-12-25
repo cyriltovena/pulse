@@ -1,0 +1,293 @@
+namespace pulse
+
+priv const COMMAND_KEY: u64 = 1 << 20
+priv const CONTROL_KEY: u64 = 1 << 18
+priv const SHIFT_KEY: u64 = 1 << 17
+
+priv extern service Navigation {
+    @objc("setMetric:") fn metric(timeline: Object, metric: u32)
+    @objc("setRange:") fn range(timeline: Object, seconds: f64)
+    @objc("selectPeak") fn peak(timeline: Object)
+    @objc("setTrafficBundle:") fn bundle(table: Object, id: Option<Object>)
+    @objc("setFilter:") fn filter(table: Object, value: Option<Object>)
+    @objc("stringValue") fn string(view: Object) -> Object
+    @objc("setStringValue:") fn set(view: Object, value: Object)
+    @objc("stringByTrimmingCharactersInSet:") fn trim(value: Object, set: Object) -> Object
+    @objc("whitespaceAndNewlineCharacterSet") fn spaces(cls: Object) -> Object
+    @objc("scrollRowToVisible:") fn scroll(table: Object, row: i64)
+    @objc("contentView") fn content(scroll: Object) -> Object
+    @objc("updateTrackingAreas") fn track(chart: Object)
+    @objc("invalidateCursorRectsForView:") fn cursors(window: Object, view: Object)
+    @objc("selectText:") fn select(view: Object, sender: Option<Object>)
+    @objc("currentEditor") fn editor(search: Object) -> Option<Object>
+    @c_symbol("pu_inspect_process") fn inspect_process() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_toggle_hardware") fn toggle_hardware() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_show_top") fn show_top() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_dashboard_live") fn dashboard_live() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_dismiss_inspection") fn dismiss_inspection() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_change_metric") fn change_metric() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_change_range") fn change_range() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_toggle_pin") fn toggle_pin() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_dashboard_menu") fn dashboard_menu() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_dashboard_peak") fn dashboard_peak() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_network_view") fn network_view() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_show_members") fn show_members() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_change_filter") fn change_filter() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_edit_filter") fn edit_filter() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_sort_header") fn sort_header() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_handle_key") fn handle_key() -> std.ffi.CFn<fn(Object, Selector, Object) -> bool>
+}
+
+priv fn register_navigation(cls: Object) needs { Runtime, AppKit, Navigation } {
+    method(cls, c"inspectProcess:", Navigation.inspect_process().raw(), c"v@:@")
+    method(cls, c"toggleHardware:", Navigation.toggle_hardware().raw(), c"v@:@")
+    method(cls, c"showTopProcesses", Navigation.show_top().raw(), c"v@:")
+    method(cls, c"goLive", Navigation.dashboard_live().raw(), c"v@:")
+    method(cls, c"dismissInspection", Navigation.dismiss_inspection().raw(), c"v@:")
+    method(cls, c"changeMetric:", Navigation.change_metric().raw(), c"v@:@")
+    method(cls, c"changeRange:", Navigation.change_range().raw(), c"v@:@")
+    method(cls, c"pin:", Navigation.toggle_pin().raw(), c"v@:@")
+    method(cls, c"menu:", Navigation.dashboard_menu().raw(), c"v@:@")
+    method(cls, c"selectPeak:", Navigation.dashboard_peak().raw(), c"v@:@")
+    method(cls, c"changeNetworkView:", Navigation.network_view().raw(), c"v@:@")
+    method(cls, c"showMembers:", Navigation.show_members().raw(), c"v@:@")
+    method(cls, c"changeFilter:", Navigation.change_filter().raw(), c"v@:@")
+    method(cls, c"controlTextDidChange:", Navigation.edit_filter().raw(), c"v@:@")
+    method(cls, c"sort:", Navigation.sort_header().raw(), c"v@:@")
+    method(cls, c"handleKey:", Navigation.handle_key().raw(), c"B@:@")
+}
+
+priv fn origin() -> Point { Point { x: 0.0, y: 0.0 } }
+
+@c_fn("pu_inspect_process")
+priv fn inspect_process(this: Object, cmd: Selector, process: Option<Object>) {
+    provide { Runtime, Dashboard, View, Control, Menu, Cores, std.Unsafe } {
+        let views = body(this)
+        if !View.hidden(views.stop) { return }
+        Dashboard.set_target(views.process, process)
+        Control.select(top(this).hardware, false)
+        Dashboard.document(views.detail, if process is .Some { .Some(views.process) } else { .None })
+        focus(this)
+        View.refresh(this, false)
+        if process is .Some { Cores.scroll(views.process, origin()) }
+    }
+}
+
+priv fn hardware_view(views: DashboardBody, metric: u32) -> Object {
+    if metric == GPU_KEY { views.gpu } else { views.cores }
+}
+
+@c_fn("pu_toggle_hardware")
+priv fn toggle_hardware(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, Dashboard, View, Control, Cores, Menu, Time, std.Unsafe } {
+        let views = body(this)
+        Dashboard.set_target(views.process, .None)
+        let selected = !Cores.selected(button)
+        Control.select(button, selected)
+        let view = hardware_view(views, Time.metric(top(this).timeline))
+        Dashboard.document(views.detail, .Some(view))
+        focus(this)
+        View.refresh(this, false)
+        if selected { Cores.scroll(view, origin()) }
+    }
+}
+
+@c_fn("pu_show_top")
+priv fn show_top(this: Object, cmd: Selector) {
+    provide { Runtime, View, Table, Navigation, Menu, std.Unsafe } {
+        View.refresh(this, false)
+        let views = body(this)
+        if Table.count(views.table) > 0 && Menu.bounds(Navigation.content(views.scroll)).y > 0.0 {
+            Navigation.scroll(views.table, 0)
+        }
+    }
+}
+
+@c_fn("pu_dashboard_live")
+priv fn dashboard_live(this: Object, cmd: Selector) {
+    provide { Runtime, Chart, Menu, std.Unsafe } {
+        Menu.live(top(this).timeline)
+        Chart.changed(this)
+    }
+}
+
+@c_fn("pu_dismiss_inspection")
+priv fn dismiss_inspection(this: Object, cmd: Selector) {
+    provide { Runtime, View, Dashboard, Control, Menu, std.Unsafe } {
+        let views = body(this)
+        let heading = top(this)
+        if !View.hidden(views.stop) { Dashboard.dismiss(views.stop) }
+        Dashboard.set_target(views.process, .None)
+        Control.select(heading.hardware, false)
+        Menu.live(heading.timeline)
+    }
+}
+
+priv fn clear_search(view: Object) needs { Runtime, Navigation, AppKit, NS, std.Unsafe } {
+    let table = body(view).table
+    let field = filter_bar(view).search
+    Navigation.bundle(table, .None)
+    if NS.length(Navigation.string(field)) != 0 { Navigation.set(field, text(c"")) }
+    Navigation.filter(table, .Some(text(c"")))
+}
+
+@c_fn("pu_change_metric")
+priv fn change_metric(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, AppKit, Navigation, Dashboard, Chart, Time, Control, Cores, NS, Menu, std.Unsafe } {
+        let heading = top(this)
+        let metric = Control.read_tag(button).to_u32()
+        let slot = list_state(this)
+        let list = slot.read()
+        let reset = select_metric(mut list, Time.metric(heading.timeline), metric)
+        slot.write(list)
+        if reset { clear_search(this) }
+        Navigation.metric(heading.timeline, metric)
+        if metric != CPU_KEY && metric != GPU_KEY { Control.select(heading.hardware, false) }
+        if Cores.selected(heading.hardware) {
+            let views = body(this)
+            let selected = hardware_view(views, metric)
+            Dashboard.document(views.detail, .Some(selected))
+            Cores.scroll(selected, origin())
+        }
+        Navigation.track(heading.chart)
+        if Menu.window(this) is .Some(window) { Navigation.cursors(window, heading.chart) }
+        Chart.changed(this)
+    }
+}
+
+@c_fn("pu_change_range")
+priv fn change_range(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, Control, Navigation, View, std.Unsafe } {
+        Navigation.range(top(this).timeline, Control.read_tag(button).to_f64())
+        View.refresh(this, false)
+    }
+}
+
+@c_fn("pu_toggle_pin")
+priv fn toggle_pin(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, Control, AppKit, Cores, std.Unsafe } {
+        let bar = tools(this)
+        pin(bar, !Cores.selected(bar.pin))
+    }
+}
+
+@c_fn("pu_dashboard_menu")
+priv fn dashboard_menu(this: Object, cmd: Selector, button: Object) {
+    provide { Application } {
+        if Application.delegate(app()) is .Some(delegate) { Application.options(delegate, button) }
+    }
+}
+
+@c_fn("pu_dashboard_peak")
+priv fn dashboard_peak(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, Navigation, Chart, std.Unsafe } {
+        Navigation.peak(top(this).timeline)
+        Chart.changed(this)
+    }
+}
+
+priv fn set_scope(view: Object, scope: i64) needs { Runtime, std.Unsafe } {
+    let slot = list_state(view)
+    let list = slot.read()
+    list.scope = scope
+    slot.write(list)
+}
+
+@c_fn("pu_network_view")
+priv fn network_view(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, Control, AppKit, Cores, Chart, NS, Navigation, std.Unsafe } {
+        if Cores.selected(button) { return }
+        set_scope(this, Control.read_tag(button))
+        clear_search(this)
+        Chart.changed(this)
+    }
+}
+
+@c_fn("pu_show_members")
+priv fn show_members(this: Object, cmd: Selector, process: Object) {
+    provide { Runtime, AppKit, Rows, Chart, Navigation, Identity, std.Unsafe } {
+        set_scope(this, TRAFFIC_APPS + 1)
+        let table = body(this).table
+        Navigation.bundle(table, Rows.bundle(process))
+        Navigation.filter(table, .Some(text(c"")))
+        Navigation.set(filter_bar(this).search, Identity.app_name(process) ?? Rows.name(process))
+        Chart.changed(this)
+    }
+}
+
+@c_fn("pu_change_filter")
+priv fn change_filter(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, Control, AppKit, Chart, NS, Navigation, std.Unsafe } {
+        if group(list_state(this).read().scope) != .Ports { clear_search(this) }
+        set_scope(this, Control.read_tag(button))
+        Chart.changed(this)
+    }
+}
+
+@c_fn("pu_edit_filter")
+priv fn edit_filter(this: Object, cmd: Selector, note: Option<Object>) {
+    provide { Runtime, Navigation, Chart, NS, std.Unsafe } {
+        let table = body(this).table
+        let query = Navigation.trim(Navigation.string(filter_bar(this).search), Navigation.spaces(NS.charsets()))
+        Navigation.bundle(table, .None)
+        Navigation.filter(table, .Some(query))
+        Chart.changed(this)
+    }
+}
+
+@c_fn("pu_sort_header")
+priv fn sort_header(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, Chart, std.Unsafe } {
+        let slot = list_state(this)
+        let list = slot.read()
+        sort_list(mut list, button.raw == filter_bar(this).secondary.raw)
+        slot.write(list)
+        Chart.changed(this)
+    }
+}
+
+@c_fn("pu_handle_key")
+priv fn handle_key(this: Object, cmd: Selector, event: Object) -> bool {
+    provide { Runtime, AppKit, Application, Dashboard, Chart, View, Navigation, NS, Cores, Menu, Time, std.Unsafe } {
+        let views = body(this)
+        let code = Application.key(event)
+        let arrow = code == 123 || code == 124
+        if !View.hidden(views.stop) {
+            if code == 53 { Dashboard.dismiss(views.stop) }
+            return code == 53 || arrow
+        }
+        let flags = Application.flags(event)
+        let search = filter_bar(this).search
+        if (flags & COMMAND_KEY) != 0 && Application.characters(event) is .Some(key) && AppKit.equal(key, text(c"f")) {
+            if !View.hidden(views.detail) { View.inspect(this, .None) }
+            Navigation.select(search, .None)
+            return true
+        }
+        if Navigation.editor(search) is .Some {
+            if code != 53 && code != 36 { return false }
+            if code == 53 {
+                clear_search(this)
+                Chart.changed(this)
+            }
+            focus(this)
+            return true
+        }
+        if (flags & (COMMAND_KEY | CONTROL_KEY)) != 0 { return false }
+        let heading = top(this)
+        if arrow {
+            let delta: i64 = if (flags & SHIFT_KEY) != 0 { 10 } else { 1 }
+            Dashboard.step(heading.timeline, if code == 123 { -delta } else { delta })
+            View.refresh(this, false)
+            return true
+        }
+        if code == 53 {
+            if Dashboard.target(views.process) is .Some || Cores.selected(heading.hardware) {
+                View.inspect(this, .None)
+                return true
+            }
+            if !Time.inspecting(heading.timeline) { return false }
+        } else if code != 49 { return false }
+        Menu.live(this)
+        true
+    }
+}

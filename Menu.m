@@ -172,9 +172,7 @@
     _items = pulse_menu(PURef(_menu), PURef(_item.button), PURef(self));
     PUCheckAppKit();
 
-    _dashboard = [[PUDashboard alloc] initWithTimeline:_timeline];
-    __weak Pulse *weakSelf = self;
-    _dashboard.showMenu = ^(NSView *button) { [weakSelf showOptions:button]; };
+    _dashboard = [[NSClassFromString(@"PUDashboard") alloc] initWithTimeline:_timeline];
     _panel = [[PUPanel alloc] initWithContentRect:_dashboard.bounds
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:YES];

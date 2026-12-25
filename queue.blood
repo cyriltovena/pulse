@@ -1,0 +1,13 @@
+namespace pulse
+
+priv extern service Queue {
+    @c_symbol("_dispatch_main_q") fn main() -> std.ffi.Ptr<u8>
+    fn time(when: u64, delta: i64) -> u64 = "dispatch_time"
+    fn after(deadline: u64, queue: Object, context: u64, callback: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_after_f"
+    fn global(priority: i64, flags: u64) -> Object = "dispatch_get_global_queue"
+    fn submit(queue: Object, context: u64, callback: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_async_f"
+}
+
+priv fn main_queue() -> Object needs { Queue } {
+    Object { raw: Queue.main().raw() }
+}

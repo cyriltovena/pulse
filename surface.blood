@@ -1,0 +1,269 @@
+namespace pulse
+
+priv extern service Surface {
+    @objc("isDrawingToScreen") fn screen(context: Object) -> bool
+    @objc("accessibilityDisplayShouldReduceTransparency") fn solid(workspace: Object) -> bool
+    @objc("accessibilityDisplayShouldIncreaseContrast") fn contrast(workspace: Object) -> bool
+    @objc("drawFromCenter:radius:toCenter:radius:options:")
+    fn radial(gradient: Object, move start: Point, from: f64, move end: Point, to: f64, flags: u64)
+    @objc("attributedCPU") fn attributed(frame: Object) -> f64
+    @objc("total") fn total(frame: Object) -> u64
+    @objc("visible") fn visible(frame: Object) -> u64
+    @objc("checked") fn checked(sockets: Object) -> u64
+    @objc("listed") fn listed(docker: Object) -> u64
+}
+
+priv fn fade_to_clear(ink: Object, alpha: f64) -> Object needs { Runtime, Path, Paint } {
+    Path.blend(Runtime.alloc(Path.gradients()), Paint.alpha(ink, alpha), Paint.alpha(ink, 0.0))
+}
+
+priv fn glow(ink: Object, alpha: f64, center: Point, radius: f64) needs { Runtime, Path, Paint, Surface } {
+    let gradient = fade_to_clear(ink, alpha)
+    defer Runtime.release(gradient)
+    Surface.radial(gradient, center, 0.0, center, radius, 0)
+}
+
+priv fn draw_glass(bounds: Rect) needs { Runtime, Control, Paint, Path, Surface, Collections, CGContext, Icons } {
+    let border = Paint.rounded(Paint.paths(), inset(bounds, 0.5, 0.5), 22.0, 22.0)
+    // Bitmap captures bypass the corner mask on the backing layer.
+    if !Surface.screen(CGContext.current(Path.contexts())) { Path.clip(border) }
+    let workspace = Icons.shared(Icons.workspaces())
+    let solid = Surface.solid(workspace) || Surface.contrast(workspace)
+    let gradient = Path.gradient(Runtime.alloc(Path.gradients()), objects([
+        Paint.alpha(color(0x241d29), if solid { 1.0 } else { 0.71 }),
+        Paint.alpha(color(0x100c15), if solid { 1.0 } else { 0.84 }),
+        Paint.alpha(color(0x13121d), if solid { 1.0 } else { 0.75 })
+    ]))
+    defer Runtime.release(gradient)
+    Path.draw_rect(gradient, bounds, 90.0)
+    glow(color(0xe91437), 0.24, Point { x: 10.0, y: -14.0 }, 292.0)
+    let reflection = fade_to_clear(white(), 0.05)
+    defer Runtime.release(reflection)
+    Path.draw_rect(reflection, rect(0.0, 0.0, bounds.width, 68.0), 90.0)
+    Paint.set_stroke(Paint.alpha(white(), 0.24))
+    Paint.width(border, 1.2)
+    Paint.stroke(border)
+    glow(accent(CPU_KEY), 0.28, Point { x: 31.0, y: 28.0 }, 25.0)
+}
+
+priv fn draw_controls(heading: DashboardTop, live: Object, list: bool, metric: u32, footer: f64)
+        needs { Runtime, AppKit, Control, Paint, Collections, Time, Layer, Buttons, View, Status, std.Unsafe } {
+    draw_text(text(c"Pulse"), rect(50.0, 11.0, 64.0, 34.0), font(20.0, Paint.bold().read()), white(), LEFT)
+    let ink = if Time.inspecting(heading.timeline) { color(0xd52846) } else { Paint.alpha(accent(CPU_KEY), 0.1) }
+    rounded(Layer.frame(live), 9.0, ink)
+    if Buttons.enabled(heading.peak) { rounded(Layer.frame(heading.peak), 8.0, Paint.alpha(accent(metric), 0.10)) }
+    let black = Status.black(Control.colors())
+    rounded(rect(248.0, 13.0, 126.0, 31.0), 10.0, Paint.alpha(black, 0.21))
+    if list {
+        let rail = Paint.alpha(black, 0.22)
+        if metric == NETWORK_KEY {
+            rounded(rect(16.0, 380.0, 138.0, 30.0), 10.0, rail)
+            rounded(rect(236.0, 380.0, 210.0, 30.0), 10.0, rail)
+        } else { rounded(rect(176.0, 380.0, 271.0, 30.0), 10.0, rail) }
+    }
+    let line = Paint.alpha(white(), 0.1)
+    rounded(rect(20.0, 369.0, 424.0, 1.0), 0.5, line)
+    rounded(rect(20.0, footer, 424.0, 1.0), 0.5, line)
+    if !View.hidden(heading.hardware) { rounded(Layer.frame(heading.hardware), 8.0, Paint.alpha(accent(metric), 0.12)) }
+}
+
+priv fn gpu_summary(frame: Option<Object>, selected: bool) -> Object needs { AppKit, NS, Device, Rows, Collections } {
+    if frame is .Some(f) && Rows.graphics(f) is .Some(sample) {
+        let devices = Device.devices(sample)
+        let count = NS.count(devices)
+        if count > 1 { return join([text(c"Busiest of "), decimal(count), text(c" GPUs")]) }
+        if count > 0 {
+            if selected { return text(c"Device use  ·  0–100%") }
+            let device = NS.at(devices, 0)
+            let cores = Device.cores(device)
+            if cores == 0 { return Device.model(device) }
+            return join([Device.model(device), text(c"  ·  "), decimal(cores), text(c" cores")])
+        }
+    }
+    text(c"GPU data unavailable")
+}
+
+priv fn metric_summary(metric: u32, frame: Option<Object>, selected: bool)
+        -> Object needs { AppKit, Chart, Time, Format, Rows, Device, NS, Surface, Collections } {
+    if metric == CPU_KEY {
+        let value = if frame is .Some(f) { share(Surface.attributed(f)) } else { text(c"—") }
+        return join([value, text(c" in visible processes")])
+    }
+    if metric == MEMORY_KEY {
+        let bytes = Chart.memory(Chart.info(Chart.info_class()))
+        return fixed(c"Memory used  ·  %.0f GiB installed", bytes.to_f64() / 1073741824.0)
+    }
+    if metric == GPU_KEY { return gpu_summary(frame, selected) }
+    if frame is .Some(f) {
+        let point = Time.sample(f)
+        if point.down >= 0.0 {
+            return join([text(c"↓ "), reading(NETWORK_KEY, point.down), text(c"    ↑ "),
+                         reading(NETWORK_KEY, point.up), text(c"   ·   This Mac")])
+        }
+    }
+    text(c"This Mac  ·  Network unavailable")
+}
+
+priv fn gpu_owner_count(sample: Option<Object>) -> u64 needs { Rows, NS } {
+    if sample is .Some(f) && Rows.graphics(f) is .Some(gpu) { NS.count(Rows.owners(gpu)) } else { 0 }
+}
+
+priv fn coverage(view: DashboardBody, frame: Option<Object>, scope: i64, hardware: bool, metric: u32)
+        -> Object needs { AppKit, Dashboard, NS, Rows, Surface, Inspector, Table, Collections } {
+    if Dashboard.target(view.process) is .Some { return text(c"Esc  Back to list") }
+    if hardware { return text(if metric == GPU_KEY { c"Stages can overlap" } else { c"Click a core for details" }) }
+    if scope == TREE { return text(c"Branches sorted by use") }
+    let count = Table.count(view.table).to_u64()
+    if scope == DOCKER {
+        if frame is .Some(f) && Rows.docker(f) is .Some(docker) {
+            return join([decimal(NS.count(Rows.boxes(docker))), text(c" of "), decimal(Surface.listed(docker)), text(c" containers")])
+        }
+        return text(c"No container data")
+    }
+    if group(scope) == .Ports {
+        if frame is .Some(f) && Rows.sockets(f) is .Some(sockets) {
+            let unit = text(if count == 1 { c" port  ·  " } else { c" ports  ·  " })
+            return join([decimal(count), unit, decimal(Surface.checked(sockets)), text(c" of "),
+                         decimal(Surface.total(f)), text(c" checked")])
+        }
+        return text(c"No port data")
+    }
+    if group(scope) == .Traffic {
+        let unit = if scope == TRAFFIC_APPS { text(if count == 1 { c" app" } else { c" apps" }) }
+                   else { text(if count == 1 { c" process" } else { c" processes" }) }
+        let measured = if frame is .Some(f) && Inspector.traffic(f) is .Some(rates) { NS.count(rates) } else { 0 }
+        return join([decimal(count), unit, text(c"  ·  "), decimal(measured), text(if measured == 1 { c" measured PID" } else { c" measured PIDs" })])
+    }
+    if group(scope) == .Graphics {
+        let n = gpu_owner_count(frame)
+        if n == 0 { return text(c"No GPU process data") }
+        return join([decimal(count), text(c" of "), decimal(n), text(c" GPU processes")])
+    }
+    if frame is .Some(f) && Surface.total(f) > 0 {
+        return join([decimal(Surface.visible(f)), text(c" of "), decimal(Surface.total(f)), text(c" processes visible")])
+    }
+    text(c"No process data")
+}
+
+priv fn footer_hint(timeline: Object, list: bool, scope: i64) -> Object needs { Time, AppKit } {
+    if list && scope == DOCKER { return text(c"100% = 1 guest core") }
+    if Time.locked(timeline) { return text(c"← →  Step     Space  Live") }
+    if Time.inspecting(timeline) { return text(c"Click to hold this sample") }
+    if !list { return text(c"Drag to inspect a sample") }
+    text(match group(scope) {
+        .Ports => c"TCP listeners  ·  Bound UDP"
+        .Traffic => c"External TCP + UDP"
+        .Graphics => c"GPU time per second"
+        .Processes => c"Drag the chart  ·  Click a row"
+    })
+}
+
+priv fn list_heading(scope: i64) -> Object needs { AppKit } {
+    text(match scope {
+        0 => c"Processes"
+        1 => c"Agent tasks"
+        2 => c"Process tree"
+        3 => c"Containers"
+        _ => c"GPU tasks"
+    })
+}
+
+// A missing measurement is different from a valid sample with no matches.
+priv fn empty_message(timeline: Object, frame: Option<Object>, table: Object, scope: i64)
+        -> Object needs { Runtime, Time, AppKit, NS, Dashboard, Rows, Surface, Inspector } {
+    if NS.count(Time.history(timeline)) == 0 { return text(c"Collecting the first sample…") }
+    let sample = frame ?? return text(c"No sample at this time")
+    if get(table, c"filter") is .Some(query) && NS.length(query) > 0 { return text(c"No matches in this sample") }
+    if group(scope) == .Traffic {
+        if get(table, c"trafficBundle") is .Some { return text(c"No measured traffic for this app") }
+        if Inspector.traffic(sample) is .Some && !Time.inspecting(timeline) { return text(c"Waiting for a second network sample…") }
+        return text(c"No app traffic readings for this sample")
+    }
+    if group(scope) == .Graphics {
+        if gpu_owner_count(frame) == 0 { return text(c"No GPU process counters in this sample") }
+        if scope == GPU_ALL + 2 { return text(c"No visible agent with a GPU client") }
+        return text(c"No measured GPU activity for these processes")
+    }
+    if group(scope) == .Ports {
+        let sockets = Rows.sockets(sample) ?? return text(c"Port data unavailable")
+        if Surface.checked(sockets) == 0 { return text(c"Port data unavailable") }
+        if scope == PORTS + 1 { return text(c"No visible TCP listeners") }
+        if scope == PORTS + 2 { return text(c"No visible bound UDP ports") }
+        return text(c"No visible listeners or bound UDP ports")
+    }
+    if scope == DOCKER {
+        if !Dashboard.monitoring(sample) { return text(c"Docker monitoring was off at this time") }
+        let docker = Rows.docker(sample) ?? return text(c"Local Docker engine unavailable")
+        if Surface.listed(docker) > 0 { return text(c"Container statistics unavailable") }
+        return text(c"No containers running")
+    }
+    if Surface.visible(sample) == 0 { return text(c"Process data unavailable") }
+    if scope == AGENTS { return text(c"No recognized agents at this time") }
+    if Surface.attributed(sample) < 0.0 { return text(c"Process CPU data unavailable") }
+    text(c"No measured CPU activity")
+}
+
+priv fn draw_list_header(view: Object, views: DashboardBody, scope: i64, frame: Option<Object>, dim: Object)
+        needs { Runtime, AppKit, View, Time, NS, Rows, Inspector, Control, Paint, Collections, Surface, Dashboard, Layer, Table, Format, std.Unsafe } {
+    let timeline = View.timeline(view)
+    let network = Time.metric(timeline) == NETWORK_KEY
+    if !network {
+        draw_text(list_heading(scope), rect(19.0, 379.0, 94.0, 32.0), font(14.5, Paint.semibold().read()), white(), LEFT)
+    }
+    let back = Time.inspecting(timeline)
+    let medium = Paint.medium().read()
+    let time = if frame is .Some(sample) { clock(Time.sample(sample).wall) } else { text(c"—") }
+    draw_text(time, rect(if network { 161.0 } else { 107.0 }, 382.0, 62.0, 27.0), digits(11.5, medium),
+              if back { color(0xff8e9b) } else { dim }, RIGHT)
+    if group(scope) == .Ports {
+        draw_text(text(c"Binding"), Layer.frame(filter_bar(view).secondary), font(12.0, medium), dim, CENTER)
+    }
+    let actions = !back && scope != DOCKER && scope != TRAFFIC_APPS
+    let x = if group(scope) == .Traffic { if actions { 246.0 } else { 262.0 } } else if actions { 258.0 } else { 267.0 }
+    let id = text(if scope == DOCKER { c"ID" } else if scope == TRAFFIC_APPS { c"Tasks" } else { c"PID" })
+    draw_text(id, rect(x - 47.0, 414.0, 47.0, 24.0), font(12.0, medium), dim, RIGHT)
+    let scroll = Layer.frame(views.scroll)
+    if !View.hidden(views.docker) {
+        let button = Layer.frame(views.docker)
+        rounded(button, 8.0, Paint.alpha(accent(NETWORK_KEY), 0.13))
+        if scroll.height > 60.0 {
+            draw_text(text(c"Local queries can keep the Docker VM awake."), rect(32.0, button.y - 31.0, 400.0, 24.0),
+                      font(12.0, medium), dim, CENTER)
+        }
+    } else if Table.count(views.table) == 0 {
+        draw_text(empty_message(timeline, frame, views.table, scope), scroll, font(13.0, medium), dim, CENTER)
+    }
+}
+
+@c_fn("pu_paint_dashboard")
+priv fn paint_dashboard(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, View, Time, NS, Rows, Inspector, Control, Paint, Collections, Surface, Dashboard, Layer, Table, Format,
+              Chart, Menu, Device, Cores, Buttons, Heart, Path, CGContext, Status, Icons, std.Unsafe } {
+        let bounds = Menu.bounds(this)
+        let heading = top(this)
+        let views = body(this)
+        let metric = Time.metric(heading.timeline)
+        let scope = list_state(this).read().scope
+        let frame = Time.frame(heading.timeline)
+        let list = View.hidden(views.detail)
+        let hardware = Cores.selected(heading.hardware)
+        let footer = bounds.y + bounds.height - 36.0
+        draw_glass(bounds)
+        draw_controls(heading, tools(this).live, list, metric, footer)
+        let start = if View.hidden(heading.hardware) { 21.0 } else { 134.0 }
+        let medium = Paint.medium().read()
+        draw_text(metric_summary(metric, frame, hardware), rect(start, 333.0, 319.0 - start, 29.0),
+                  font(12.0, medium), color(0xc3c3cf), LEFT)
+        let dim = color(0xb1afbd)
+        if list { draw_list_header(this, views, scope, frame, dim) }
+        if get(this, c"puNotice") is .Some(notice) && uptime() < storage<f64>(this, c"_puExpiry").read() {
+            draw_text(notice, rect(18.0, footer + 5.0, 428.0, 26.0), font(12.0, medium), white(), CENTER)
+            return
+        }
+        let name = text(if Time.locked(heading.timeline) { c"pause.circle" } else { c"cursorarrow.motionlines" })
+        draw_symbol(name, rect(20.0, footer + 11.0, 14.0, 14.0), dim)
+        draw_text(footer_hint(heading.timeline, list, scope), rect(41.0, footer + 5.0, 210.0, 26.0), font(11.5, medium), dim, LEFT)
+        draw_text(coverage(views, frame, scope, hardware, metric), rect(222.0, footer + 5.0, 222.0, 26.0),
+                  digits(11.5, Paint.regular().read()), dim, RIGHT)
+    }
+}

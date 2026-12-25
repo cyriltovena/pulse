@@ -188,7 +188,30 @@ Package {
             "pu_set_filter", "pu_set_bundle", "pu_upload_order", "pu_set_upload", "pu_table_maximum",
             "pu_table_process", "pu_request_stop", "pu_row_down", "pu_row_up", "pu_show_frame",
             "pu_row_count", "pu_table_row",
-            "pu_stop_label", "pu_cell_label"
+            "pu_stop_label", "pu_cell_label",
+            "_dispatch_main_q", "dispatch_time", "dispatch_after_f",
+            "NSApplication", "sharedApplication", "delegate", "showOptions:", "initWithTimeline:",
+            "appearance", "setAppearance:", "keyCode", "modifierFlags", "charactersIgnoringModifiers",
+            "accessibilityChildren", "NSAppearance", "NSAppearanceNameDarkAqua", "appearanceNamed:",
+            "NSScrollView", "setDrawsBackground:", "setHasVerticalScroller:", "setAutohidesScrollers:",
+            "setScrollerStyle:", "verticalScroller", "setControlSize:", "setDocumentView:",
+            "setTextColor:", "setFocusRingType:", "setSendsSearchStringImmediately:", "setMaximumRecents:",
+            "present:", "dismiss", "step:", "beat:", "occlusionState",
+            "accessibilityDisplayShouldReduceMotion", "setEnabled:", "targetProcess", "setTargetProcess:",
+            "refresh", "agents", "setSortUpload:", "showFrame:scope:sortBy:ascending:live:animated:",
+            "monitoringDocker", "pu_clear_notice", "pu_init_dashboard", "pu_dashboard_children",
+            "pu_pinned", "pu_set_pinned", "pu_show_notice", "pu_review_stop", "pu_fit_dashboard",
+            "pu_layout_dashboard", "pu_refresh_dashboard", "pu_paint_dashboard", "setMetric:", "setRange:",
+            "selectPeak", "setTrafficBundle:", "setFilter:", "setStringValue:",
+            "stringByTrimmingCharactersInSet:", "whitespaceAndNewlineCharacterSet", "scrollRowToVisible:",
+            "contentView", "invalidateCursorRectsForView:", "selectText:", "currentEditor",
+            "pu_inspect_process", "pu_toggle_hardware", "pu_show_top", "pu_dashboard_live",
+            "pu_dismiss_inspection", "pu_change_metric", "pu_change_range", "pu_toggle_pin",
+            "pu_dashboard_menu", "pu_dashboard_peak", "pu_network_view", "pu_show_members",
+            "pu_change_filter", "pu_edit_filter", "pu_sort_header", "pu_handle_key",
+            "isDrawingToScreen", "accessibilityDisplayShouldReduceTransparency",
+            "accessibilityDisplayShouldIncreaseContrast", "drawFromCenter:radius:toCenter:radius:options:",
+            "attributedCPU", "total", "visible", "checked", "listed"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

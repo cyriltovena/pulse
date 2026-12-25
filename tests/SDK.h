@@ -92,3 +92,7 @@ _Static_assert(F_SETFD == 2 && FD_CLOEXEC == 1 && _SC_OPEN_MAX == 5 && SIGHUP ==
                EINTR == 4 && QOS_CLASS_UTILITY == 17, "nettop process management");
 
 _Static_assert(NSTableViewStylePlain == 4 && NSTableViewSelectionHighlightStyleNone == -1, "process table");
+_Static_assert(NSControlSizeSmall == 1 && NSFocusRingTypeNone == 1 && NSScrollerStyleOverlay == 1, "list controls");
+_Static_assert(NSWindowOcclusionStateVisible == 2, "visible panel");
+_Static_assert(NSEventModifierFlagCommand == (1 << 20) && NSEventModifierFlagControl == (1 << 18) &&
+               NSEventModifierFlagShift == (1 << 17), "key modifiers");

@@ -581,7 +581,7 @@ static void captureDemo(void) {
     }
     [timeline selectPeak];
     assert(timeline.locked && timeline.frame.sample.cpu == 88);
-    PUDashboard *view = [[PUDashboard alloc] initWithTimeline:timeline];
+    PUDashboard *view = [[NSClassFromString(@"PUDashboard") alloc] initWithTimeline:timeline];
     [view setFrameSize:[view sizeForAvailableHeight:900]];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
         backing:NSBackingStoreBuffered defer:NO];
@@ -635,7 +635,7 @@ static void testDenseChart(void) {
                           .gpu = i % 7 ? 100 - v : -1, .down = v * 50, .up = v};
         [timeline.live append:[[NSClassFromString(@"PUFrame") alloc] initWithSample:s]];
     }
-    PUDashboard *view = [[PUDashboard alloc] initWithTimeline:timeline];
+    PUDashboard *view = [[NSClassFromString(@"PUDashboard") alloc] initWithTimeline:timeline];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
         backing:NSBackingStoreBuffered defer:NO];
     window.contentView = view;
@@ -726,7 +726,7 @@ static void testControls(void) {
     @autoreleasepool {
         PUDashboard *view;
         @autoreleasepool {
-            view = [[PUDashboard alloc] initWithTimeline:[NSClassFromString(@"PUTimeline") new]];
+            view = [[NSClassFromString(@"PUDashboard") alloc] initWithTimeline:[NSClassFromString(@"PUTimeline") new]];
             released = view;
         }
         for (PUMetric i = PUCPU; i < PUMetricCount; i++) {
@@ -778,13 +778,39 @@ static void testControls(void) {
     puts("PASS  Dashboard control lifetime, range tags, empty values, port filters and accessible sort order");
 }
 
+static void testPeakRefresh(void) {
+    PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
+    PUDashboard *view = [[NSClassFromString(@"PUDashboard") alloc] initWithTimeline:timeline];
+    PUButton *peak = button(view, @"Inspect the highest visible sample");
+    assert(!peak.enabled && [peak.title isEqual:@"No peak"]);
+    [timeline.live append:frame(1, 25)];
+    [view refresh:YES];
+    assert(peak.enabled && [peak.title isEqual:@"Peak 25%"]);
+    NSString *help = peak.accessibilityHelp;
+    [timeline.live append:frame(2, 20)];
+    [view refresh:YES];
+    assert([peak.accessibilityHelp isEqual:help]);
+    // The value stays the same when the earlier peak moves out of view.
+    [timeline.live append:frame(70, 25)];
+    [view refresh:YES];
+    assert([peak.title isEqual:@"Peak 25%"] && ![peak.accessibilityHelp isEqual:help]);
+    [button(view, @"GPU") performClick:nil];
+    assert(!peak.enabled && [peak.title isEqual:@"No peak"]);
+    [button(view, @"CPU") performClick:nil];
+    assert(peak.enabled && [peak.title isEqual:@"Peak 25%"]);
+    [timeline.live append:frame(71, 33)];
+    [view refresh:YES];
+    assert([peak.title isEqual:@"Peak 33%"] && !blood_last_trap_code());
+    puts("PASS  Peak value, timestamp, expiry and missing metrics");
+}
+
 static void testTrafficGroups(void) {
     PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
     PUFrame *sample = demoFrame((pulse_Sample){
         .time = 10, .wall = 1000000, .cpu = 20, .down = 1000, .up = 500});
     [timeline.live append:sample];
     [timeline selectPeak];
-    PUDashboard *view = [[PUDashboard alloc] initWithTimeline:timeline];
+    PUDashboard *view = [[NSClassFromString(@"PUDashboard") alloc] initWithTimeline:timeline];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
         backing:NSBackingStoreBuffered defer:NO];
     window.contentView = view;
@@ -998,7 +1024,7 @@ static void testLiveRows(void) {
     PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
     PUFrame *sample = demoFrame((pulse_Sample){.time = 10, .cpu = 88});
     [timeline.live append:sample];
-    PUDashboard *view = [[PUDashboard alloc] initWithTimeline:timeline];
+    PUDashboard *view = [[NSClassFromString(@"PUDashboard") alloc] initWithTimeline:timeline];
     [view setFrameSize:[view sizeForAvailableHeight:650]];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
         backing:NSBackingStoreBuffered defer:NO];
@@ -1434,6 +1460,7 @@ int main(int argc, char **argv) {
         testDetailLifetime();
         testContainerOrder();
         testControls();
+        testPeakRefresh();
         testTrafficGroups();
         testLiveRows();
         testScaleTransition();
