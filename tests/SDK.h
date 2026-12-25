@@ -106,3 +106,4 @@ _Static_assert((NSWindowCollectionBehaviorTransient | NSWindowCollectionBehavior
                 NSWindowCollectionBehaviorMoveToActiveSpace) == 266, "space behavior");
 _Static_assert(SMAppServiceStatusEnabled == 1 && SMAppServiceStatusRequiresApproval == 2 &&
                SMAppServiceStatusNotFound == 3 && NSControlStateValueMixed == -1, "login service");
+_Static_assert(NSApplicationActivationPolicyAccessory == 1, "menu bar app");

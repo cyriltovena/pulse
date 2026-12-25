@@ -1,19 +1,22 @@
 BLOOD ?= $(HOME)/.blood/bin/blood
+export MACOSX_DEPLOYMENT_TARGET = 15.0
 APP = build/Pulse.app/Contents
 BIN = $(APP)/MacOS/Pulse
+BLOOD_SOURCES = $(wildcard *.blood) package.lock
 HEADERS = Menu.h GPU.h Docker.h Traffic.h Monitor.h StopPanel.h ProcessView.h Rows.h Dashboard.h Style.h Chart.h Cores.h Timeline.h Ports.h ProcessTarget.h AppKitBridge.h build/pulse.h
 NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
 CLANG = xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=15.0 -Ibuild
-LIBS = build/libpulse.a -framework AppKit -framework IOKit -framework QuartzCore -framework ServiceManagement -lcurl
+LIBS = build/libpulse.dylib -Wl,-rpath,@loader_path -framework AppKit -framework IOKit -framework QuartzCore -framework ServiceManagement -lcurl
 
 .PHONY: all test run capture demo release
 all: $(BIN)
 
-build/lib%.a build/%.h: %.blood $(wildcard *.blood) package.lock Makefile
+# The test harness calls the same Blood classes through the native ABI.
+build/lib%.dylib build/%.h: %.blood $(BLOOD_SOURCES) Makefile
 	mkdir -p build
-	$(BLOOD) build $* --release --emit staticlib --emit-header build/$*.h -o build/lib$*.a
+	$(BLOOD) build $* --release --emit cdylib --emit-header build/$*.h -o build/lib$*.dylib
 	@# Blood preserves timestamps when its output bytes match the cache.
-	touch -c build/lib$*.a build/$*.h
+	touch -c build/lib$*.dylib build/$*.h
 
 build/%-heart.png build/%-liquid.png build/%.icns: Makefile Icon.m Heart.metal Liquid.metal
 	mkdir -p build/Pulse.iconset
@@ -21,17 +24,17 @@ build/%-heart.png build/%-liquid.png build/%.icns: Makefile Icon.m Heart.metal L
 	build/icon
 	iconutil -c icns build/Pulse.iconset
 
-$(BIN): Makefile main.m $(HEADERS) build/libpulse.a Info.plist LICENSE $(NOTICES) build/Pulse.icns build/Pulse-heart.png build/Pulse-liquid.png
+$(BIN): Makefile $(BLOOD_SOURCES) Info.plist LICENSE $(NOTICES) build/Pulse.icns build/Pulse-heart.png build/Pulse-liquid.png
 	mkdir -p $(APP)/MacOS $(APP)/Resources/Licenses/blood
 	cp Info.plist $(APP)/
 	cp build/Pulse.icns build/Pulse-heart.png build/Pulse-liquid.png $(APP)/Resources/
 	cp LICENSE $(APP)/Resources/Licenses/
 	cp $(NOTICES) $(APP)/Resources/Licenses/blood/
-	$(CLANG) -Wl,-dead_strip main.m $(LIBS) -o $@
+	$(BLOOD) build pulse.main --release -o $@
 	codesign --force --sign - build/Pulse.app
 	codesign --verify --strict build/Pulse.app
 
-build/PulseTests: Makefile Tests.m tests/SDK.h tests/Engine.h $(HEADERS) build/libpulse.a build/Pulse-heart.png build/Pulse-liquid.png
+build/PulseTests: Makefile Tests.m tests/SDK.h tests/Engine.h $(HEADERS) build/libpulse.dylib build/Pulse-heart.png build/Pulse-liquid.png
 	$(CLANG) Tests.m $(LIBS) -o $@
 
 capture: build/PulseTests

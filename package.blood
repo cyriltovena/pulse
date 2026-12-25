@@ -1,5 +1,6 @@
 Package {
     name: "pulse"
+    entry: "pulse.main"
     toolchain: "0.0.22"
     ffi: Ffi {
         symbols: [
@@ -230,8 +231,14 @@ Package {
             "dispatch_queue_attr_make_with_qos_class", "dispatch_queue_create", "dispatch_source_create",
             "dispatch_source_set_timer", "dispatch_set_context", "dispatch_source_set_event_handler_f",
             "dispatch_source_set_cancel_handler_f", "dispatch_resume", "dispatch_source_cancel",
-            "dispatch_release", "displayFrame:", "pu_tick", "pu_deliver", "pu_cancel_sampler"
+            "dispatch_release", "displayFrame:", "pu_tick", "pu_deliver", "pu_cancel_sampler",
+            "objectForInfoDictionaryKey:", "NSThread", "sleepForTimeInterval:", "setActivationPolicy:",
+            "run", "puts"
         ]
+        macos: Link {
+            frameworks: ["AppKit", "IOKit", "QuartzCore", "ServiceManagement"]
+            libs: ["curl"]
+        }
     }
     deps: [Dep { name: "motion", source: .Blood }]
 }
