@@ -107,7 +107,7 @@ time.onpointermove = event => {
 el('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(el('brew').textContent)
-    el('feedback').textContent = 'Copied. Run pulse after installation.'
+    el('feedback').textContent = 'Copied. Paste into Terminal.'
   } catch {
     window.getSelection().selectAllChildren(el('brew'))
     el('feedback').textContent = 'Press ⌘C to copy.'

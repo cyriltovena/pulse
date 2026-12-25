@@ -14,24 +14,19 @@
 
 The universal app runs on Intel and Apple silicon Macs with **macOS 15 or later**.
 
-### Homebrew app
+### Homebrew (recommended)
 
-Choose one Homebrew install. The cask puts Pulse in Applications. If you already have a different `Pulse.app` there, use the formula below. Homebrew’s unqualified [`pulse` cask](https://formulae.brew.sh/cask/pulse) installs a different product (`com.egoist.pulse`).
+The formula provides the app and the terminal command. Use the full name. The unqualified [`pulse` cask](https://formulae.brew.sh/cask/pulse) installs a different product (`com.egoist.pulse`).
 
-```sh
-brew install --cask cyriltovena/tap/cyriltovena-pulse
-```
-
-Open Pulse from Applications. The cask does not add a terminal command. To update manually, quit Pulse and run `brew update` followed by `brew upgrade --cask cyriltovena/tap/cyriltovena-pulse`. To remove it, turn off **Open at Login**, quit Pulse and run `brew uninstall --cask cyriltovena/tap/cyriltovena-pulse`.
-
-### Homebrew command
+Finish your inspection and quit Pulse before you switch. If you installed this project's cask, run `brew uninstall --cask cyriltovena/tap/cyriltovena-pulse` first.
 
 ```sh
-brew install cyriltovena/tap/pulse
-pulse
+brew install cyriltovena/tap/pulse && pulse --link-app
 ```
 
-The **fully qualified formula** keeps the complete app in its own Homebrew prefix. Its launcher verifies the signature and bundle identifier (`dev.cyriltovena.pulse`) and opens that exact path. It leaves the Applications folder alone.
+Open Pulse from your Applications folder, Raycast or Spotlight, or run `pulse`. The link in `~/Applications` follows upgrades. If you already use the formula, upgrade it and run `pulse --link-app` once.
+
+The launcher verifies the signature and bundle identifier (`dev.cyriltovena.pulse`). If you have another `Pulse.app` in Applications, skip `&& pulse --link-app` and use the terminal command. The link command never replaces an existing app. The app has an ad hoc signature and no Apple notarization. macOS can block the first launch.
 
 If another command already uses the name `pulse`, avoid overwriting it. Open this copy directly.
 
@@ -44,17 +39,24 @@ Click the red trace in the menu bar. Select **… → Open at Login** to start P
 - Use `pulse --show` or `pulse --pin` to open the panel at launch. The pin keeps it visible when another app has focus.
 - Use `pulse --version` to check the version. Run `pulse --sample` to print a summary and exit.
 - To update a Homebrew installation, finish your inspection first. Quit Pulse, run `brew update`, then run `brew upgrade cyriltovena/tap/pulse`.
-- To uninstall, turn off **Open at Login**, choose **… → Quit Pulse**, then run `brew uninstall cyriltovena/tap/pulse`.
+- To uninstall, turn off **Open at Login**, choose **… → Quit Pulse**, then run `pulse --unlink-app && brew uninstall cyriltovena/tap/pulse`.
+
+<details>
+<summary><strong>Alternative: install the app only</strong></summary>
+
+Use `brew install --cask cyriltovena/tap/cyriltovena-pulse` for a copy in `/Applications` without the terminal command. Choose just one method. Use `brew upgrade --cask cyriltovena/tap/cyriltovena-pulse` to update or `brew uninstall --cask cyriltovena/tap/cyriltovena-pulse` to remove it.
+
+</details>
 
 ### Release archive
 
-Download the archive and its checksum from the same release. For version 0.1.8, use an empty folder and run these commands there.
+Download the archive and its checksum from the same release. For version 0.1.9, use an empty folder and run these commands there.
 
 ```sh
-shasum -a 256 -c pulse-0.1.8-macos-universal.tar.gz.sha256 &&
-tar -xzf pulse-0.1.8-macos-universal.tar.gz &&
-codesign --verify --deep --strict pulse-0.1.8-macos-universal/Pulse.app &&
-open "$PWD/pulse-0.1.8-macos-universal/Pulse.app"
+shasum -a 256 -c pulse-0.1.9-macos-universal.tar.gz.sha256 &&
+tar -xzf pulse-0.1.9-macos-universal.tar.gz &&
+codesign --verify --deep --strict pulse-0.1.9-macos-universal/Pulse.app &&
+open "$PWD/pulse-0.1.9-macos-universal/Pulse.app"
 ```
 
 The app has an ad hoc signature and no Apple notarization. The checksum verifies the download against the release. The signature checks bundle integrity. Neither establishes a verified developer identity. If macOS blocks launch, you can build from source. Keep the app in its own folder. To remove it, turn off **Open at Login**, quit Pulse and delete that folder.

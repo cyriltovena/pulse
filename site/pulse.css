@@ -38,6 +38,8 @@ em { color: var(--red); font-family: "Iowan Old Style", "Times New Roman", serif
 .install { width: fit-content; max-width: 100%; margin-top: 40px; position: relative; scroll-margin-top: 80px }
 .shell { padding-left: 16px; background: #211b1e; border-radius: 12px; border: 1px solid #fff3; gap: 18px; justify-content: space-between }
 code { font: 14px var(--mono); user-select: all; overflow-wrap: anywhere }
+#brew { text-wrap: balance; padding-block: 8px; line-height: 1.55; text-align: left }
+#brew span { display: block; padding-left: 2ch; color: #ffabb7 }
 #brew:before { content: "$ "; color: var(--red) }
 #copy { border-radius: 8px; background: #ff5663; color: #260607; display: grid; place-items: center; width: 42px; height: 42px; flex: none; margin: 6px }
 #copy svg { width: 21px }
@@ -127,6 +129,7 @@ footer a { color: var(--paper) }
   .shell { gap: 4px; padding-left: 10px }
   #brew { font-size: min(3.13vw,14px) }
   #brew:before { content: none }
+  #brew span { padding-left: 0 }
   .install { width: 100% }
   .requirements,#hint { font-size: 13px }
   #metrics { gap: 4px }

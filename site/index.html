@@ -27,12 +27,12 @@
         <p class="lead">What made your Mac slow down? Point at a spike to see which processes were active, even after they quit.</p>
         <div class="install" id="install">
           <div class="shell">
-            <code id="brew">brew install cyriltovena/tap/pulse</code>
-            <button type="button" id="copy" aria-label="Copy Homebrew command" title="Copy Homebrew command">
+            <code id="brew">brew install cyriltovena/tap/pulse &amp;&amp; <span>pulse --link-app</span></code>
+            <button type="button" id="copy" aria-label="Copy the command to install Pulse and link it in Applications" title="Copy Homebrew command">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4Q15 3 14 3H5Q3 3 3 5V14Q3 16 5 16"/></svg>
             </button>
           </div>
-          <div class="requirements">Intel and Apple silicon · macOS 15+ <a href="https://github.com/cyriltovena/pulse#install">Install guide ↗</a></div>
+          <div class="requirements">Open Pulse from your Applications folder or run <code>pulse</code>.<br>Intel and Apple silicon · macOS 15+ <a href="https://github.com/cyriltovena/pulse#install">Install guide ↗</a></div>
           <div id="feedback" role="status"></div>
         </div>
       </div>
