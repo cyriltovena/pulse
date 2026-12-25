@@ -22,26 +22,6 @@ NSImage *PUAppIcon(NSString *bundle) {
     return icon;
 }
 
-NSString *PUShare(double percent) {
-    if (percent < 0) return @"—";
-    if (percent > 0 && percent < .05) return @"<0.1%";
-    return [NSString stringWithFormat:@"%.1f%%", percent];
-}
-
-NSString *PUGPUTime(double value) {
-    if (value < 0) return @"—";
-    if (value > 0 && value < .05) return @"<0.1 ms/s";
-    return [NSString stringWithFormat:value > 0 && value < 100 ? @"%.1f ms/s" : @"%.0f ms/s", value];
-}
-
-NSString *PUPortScope(PUPort *port) {
-    return @[@"Loopback", @"All IPs", @"One IP"][port.binding];
-}
-
-NSString *PUPortType(PUPort *port) {
-    return port.udp ? @"UDP" : @"TCP";
-}
-
 @interface PUStopButton : PUButton
 @property(nonatomic) PUProcess *process;
 @property(nonatomic, weak) PUProcessTable *table;

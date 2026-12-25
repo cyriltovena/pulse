@@ -32,3 +32,25 @@ priv fn number(value: u64) -> Object needs { NS } { NS.number(NS.numbers(), valu
 priv fn decimal(value: u64) -> Object needs { NS } { NS.string_value(number(value)) }
 priv fn array() -> Object needs { NS } { NS.array(NS.arrays()) }
 priv fn dictionary() -> Object needs { NS } { NS.dictionary(NS.dictionaries()) }
+
+priv extern service Collections {
+    @objc_class("NSArray") fn arrays() -> Object
+    @objc("arrayWithObjects:count:") fn array(cls: Object, @ptr items: [Object], count: u64) -> Object
+    @objc_class("NSDictionary") fn dicts() -> Object
+    @objc("dictionaryWithObjects:forKeys:count:")
+    fn dict(cls: Object, @ptr values: [Object], @ptr keys: [Object], count: u64) -> Object
+    @objc("componentsJoinedByString:") fn join(items: Object, separator: Object) -> Object
+}
+
+priv fn objects(items: [Object]) -> Object needs { Collections } {
+    Collections.array(Collections.arrays(), items, items.len())
+}
+
+priv fn attributes(keys: [Object], values: [Object]) -> Object needs { Collections } {
+    assert keys.len() == values.len()
+    Collections.dict(Collections.dicts(), values, keys, values.len())
+}
+
+priv fn join(parts: [Object]) -> Object needs { AppKit, Collections } {
+    Collections.join(objects(parts), text(c""))
+}

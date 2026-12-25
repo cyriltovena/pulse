@@ -19,8 +19,8 @@ Package {
             "PUButton", "PUMetricButton", "alloc", "initWithFrame:", "addSubview:", "objc_release",
             "setFrame:", "setTag:", "tag", "setSymbol:", "setSelected:", "setTint:", "setTimeline:",
             "setNeedsDisplay:", "setAccessibilityLabel:", "setAccessibilityHelp:",
-            "setAccessibilityValue:", "setAccessibilitySelected:", "PUColor", "PUAccent", "PULabel",
-            "PUValue", "pulse_toolbar", "pulse_pin", "pulse_refresh_toolbar",
+            "setAccessibilityValue:", "setAccessibilitySelected:",
+            "pulse_toolbar", "pulse_pin", "pulse_refresh_toolbar",
             "NSColor", "whiteColor",
             "pulse_select_metric", "pulse_sort", "stringByAppendingString:", "isEqualToString:",
             "placeholderString", "setPlaceholderString:", "pulse_filters", "pulse_refresh_filters",
@@ -44,7 +44,26 @@ Package {
             "pu_backing_layer", "pu_update_heart", "pu_draw_heart", "pu_beat", "pulse_heart_image",
             "objc_allocateClassPair", "class_addMethod", "objc_registerClassPair",
             "objc_getAssociatedObject", "objc_setAssociatedObject", "NSView", "new", "pu_true",
-            "pulse_register", "NSSearchField", "pu_search_bounds"
+            "pulse_register", "NSSearchField", "pu_search_bounds",
+            "colorWithSRGBRed:green:blue:alpha:", "objc_msgSend", "NSDateFormatter", "NSLocale",
+            "localeWithLocaleIdentifier:", "setLocale:", "setDateFormat:", "NSDate",
+            "dateWithTimeIntervalSince1970:", "stringFromDate:", "pulse_label", "pulse_symbol_name",
+            "pulse_reading", "pulse_share", "pulse_gpu_label", "pulse_clock", "pulse_port_type",
+            "pulse_port_scope", "pulse_color", "pulse_accent",
+            "NSArray", "arrayWithObjects:count:", "NSDictionary", "dictionaryWithObjects:forKeys:count:",
+            "componentsJoinedByString:", "NSFont", "systemFontOfSize:weight:",
+            "monospacedDigitSystemFontOfSize:weight:", "NSFontWeightRegular", "NSFontWeightMedium",
+            "NSFontWeightSemibold", "NSFontWeightBold", "ascender", "descender", "leading",
+            "NSMutableParagraphStyle", "setAlignment:", "setLineBreakMode:", "NSFontAttributeName",
+            "NSForegroundColorAttributeName", "NSParagraphStyleAttributeName",
+            "drawInRect:withAttributes:", "sizeWithAttributes:", "colorWithAlphaComponent:", "setFill",
+            "setStroke", "NSBezierPath", "bezierPathWithRoundedRect:xRadius:yRadius:", "fill", "stroke",
+            "setLineWidth:", "NSImageSymbolConfiguration",
+            "imageWithSystemSymbolName:accessibilityDescription:", "configurationWithPointSize:weight:",
+            "configurationWithPaletteColors:", "configurationByApplyingConfiguration:",
+            "imageWithSymbolConfiguration:", "CGImageForProposedRect:context:hints:", "size",
+            "drawInRect:fromRect:operation:fraction:respectFlipped:hints:", "pulse_font", "pulse_digits",
+            "pulse_text", "pulse_symbol", "pulse_round"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

@@ -1,6 +1,7 @@
 namespace pulse
 
 priv extern service Control {
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn srgb(cls: Object, r: f64, g: f64, b: f64, a: f64) -> Object
     @objc_class("PUButton") fn button() -> Object
     @objc_class("PUMetricButton") fn metric() -> Object
     @objc("alloc") fn alloc(cls: Object) -> Object
@@ -21,10 +22,6 @@ priv extern service Control {
     @objc("setAccessibilitySelected:") fn selected(view: Object, selected: bool)
     @objc_class("NSColor") fn colors() -> Object
     @objc("whiteColor") fn white(cls: Object) -> Object
-    fn color(hex: u32) -> Object = "PUColor"
-    fn accent(metric: u32) -> Object = "PUAccent"
-    fn metric_name(metric: u32) -> Object = "PULabel"
-    fn reading(metric: u32, amount: f64) -> Object = "PUValue"
 }
 
 // addSubview: retains each button. Balance alloc/init before returning its
@@ -62,7 +59,7 @@ priv fn time_button(view: Object, x: f64, seconds: i64, title: std.ffi.CStr,
 
 priv fn metric_button(view: Object, timeline: Object, key: u32, help: std.ffi.CStr) -> Object needs { AppKit, Control } {
     let bounds = rect(14.0 + key.to_f64() * 110.0, 58.0, 106.0, 95.0)
-    let b = add_button(view, Control.metric(), bounds, Control.metric_name(key), c"changeMetric:")
+    let b = add_button(view, Control.metric(), bounds, metric_name(key), c"changeMetric:")
     Control.tag(b, key.to_i64())
     Control.timeline(b, timeline)
     Control.help(b, text(help))
@@ -106,18 +103,18 @@ priv fn live_button(live: Object, inspecting: bool) needs { AppKit, Control } {
     Control.label(live, label)
     Control.symbol(live, text(if inspecting { c"play.fill" } else { c"circle.fill" }))
     Control.frame(live, rect(112.0, 16.0, if inspecting { 111.0 } else { 62.0 }, 25.0))
-    Control.tint(live, .Some(if inspecting { Control.white(Control.colors()) } else { Control.color(0xff97a3) }))
+    Control.tint(live, .Some(if inspecting { Control.white(Control.colors()) } else { color(0xff97a3) }))
     Control.help(live, text(if inspecting { c"Return to live data (Space)" } else { c"Live data" }))
 }
 
 @export("pulse_refresh_toolbar")
-pub fn refresh_toolbar(toolbar: Toolbar, sample: Sample, metric: u32, seconds: f64, inspecting: bool) needs { AppKit, Control } {
+pub fn refresh_toolbar(toolbar: Toolbar, sample: Sample, metric: u32, seconds: f64, inspecting: bool) needs { AppKit, Control, Format } {
     live_button(toolbar.live, inspecting)
     for b in toolbar.ranges { Control.select(b, Control.read_tag(b).to_f64() == seconds) }
     for i in 0..toolbar.metrics.len {
         let b = toolbar.metrics[i]
         let key = i.to_u32()
-        Control.value(b, .Some(Control.reading(key, metric_value(sample, key))))
+        Control.value(b, .Some(reading(key, metric_value(sample, key))))
         Control.selected(b, key == metric)
         Control.invalidate(b, true)
     }

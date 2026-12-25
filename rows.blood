@@ -60,11 +60,13 @@ priv fn process_matches(owner: Object, pid: u32, query: Object) -> bool needs { 
         NS.contains(decimal(pid.to_u64()), query)
 }
 
-priv fn port_type(port: Object) -> Object needs { AppKit, Rows } {
+@export("pulse_port_type")
+pub fn port_type(move port: Object) -> Object needs { AppKit, Rows } {
     text(if Rows.udp(port) { c"UDP" } else { c"TCP" })
 }
 
-priv fn port_scope(port: Object) -> Object needs { AppKit, Rows } {
+@export("pulse_port_scope")
+pub fn port_scope(move port: Object) -> Object needs { AppKit, Rows } {
     text(match Rows.binding(port) {
         0 => c"Loopback"
         1 => c"All IPs"

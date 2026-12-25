@@ -1020,6 +1020,17 @@ static void captureWorkload(PUDashboard *view) {
            name.UTF8String, task.usage.pid, PUClock(sample.sample.wall).UTF8String, task.usage.cpu);
 }
 
+static void testMetricLabels(void) {
+    assert([PUValue(PUCPU, -1) isEqual:@"—"] && [PUValue(PUCPU, .49) isEqual:@"<1%"]);
+    assert([PUValue(PUMemory, 1024) isEqual:@"<1 MiB"]);
+    assert([PUValue(PUMemory, 1073741824.) isEqual:@"1.0 GiB"]);
+    assert([PUValue(PUNetwork, 999) isEqual:@"999 B/s"] && [PUValue(PUNetwork, 1000) isEqual:@"1.0 KB/s"]);
+    assert([PUValue(PUNetwork, 10000000) isEqual:@"10 MB/s"]);
+    assert([PUShare(.01) isEqual:@"<0.1%"] && [PUGPUTime(100) isEqual:@"100 ms/s"]);
+    assert([PUGPUTime(.049) isEqual:@"<0.1 ms/s"] && [PUShare(1.25) isEqual:@"1.2%"]);
+    assert(!blood_last_trap_code());
+}
+
 static void testHeart(void) {
     PUHeart *heart = [[NSClassFromString(@"PUHeart") alloc] initWithFrame:NSMakeRect(0, 0, 34, 34)];
     heart.wantsLayer = YES;
@@ -1244,6 +1255,7 @@ int main(int argc, char **argv) {
         testTraffic();
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        testMetricLabels();
         testHeart();
         testDetailLifetime();
         testContainerOrder();

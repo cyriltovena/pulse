@@ -154,7 +154,7 @@ priv fn headers(bar: Filters, state: ListState, order: ListOrder, inspecting: bo
         let actions = state.scope != TRAFFIC_APPS && !inspecting
         Control.frame(first, rect(if actions { 247.0 } else { 272.0 }, 414.0, 80.0, 24.0))
         Control.frame(second, rect(if actions { 327.0 } else { 360.0 }, 414.0, 75.0, 24.0))
-        let blue = Control.accent(NETWORK_KEY)
+        let blue = accent(NETWORK_KEY)
         header(first, c"Down", c"Sort by download rate", if state.upload { .None } else { .Some(blue) }, order.ascending)
         header(second, c"Up", c"Sort by upload rate", if state.upload { .Some(blue) } else { .None }, order.ascending)
         return
@@ -167,24 +167,24 @@ priv fn headers(bar: Filters, state: ListState, order: ListOrder, inspecting: bo
     // The hidden second header also positions the Binding label for ports.
     Control.frame(second, rect((if gpu { 345.0 } else { 354.0 }) - space, 414.0, if gpu { 82.0 } else { 71.0 }, 24.0))
     if kind == .Ports {
-        header(first, c"Port", c"Sort by port number", .Some(Control.accent(NETWORK_KEY)), order.ascending)
+        header(first, c"Port", c"Sort by port number", .Some(accent(NETWORK_KEY)), order.ascending)
         return
     }
     let cpu = order.metric == CPU_KEY
     header(first, if docker { c"vCPU" } else { c"CPU" },
            if docker { c"Sort by CPU use relative to one guest core" } else { c"Sort by share of the entire CPU" },
-           if cpu { .Some(Control.color(0xff8493)) } else { .None }, order.ascending)
+           if cpu { .Some(color(0xff8493)) } else { .None }, order.ascending)
     header(second, if gpu { c"GPU time" } else { c"Memory" },
            if gpu { c"Sort by GPU time per second" }
            else if docker { c"Sort by guest memory less inactive file cache when available" }
            else { c"Sort by physical footprint" },
-           if cpu { .None } else { .Some(Control.accent(order.metric)) }, order.ascending)
+           if cpu { .None } else { .Some(accent(order.metric)) }, order.ascending)
 }
 
 priv fn network_tab(b: Object, selected: bool) needs { AppKit, Control } {
     AppKit.hidden(b, false)
     Control.select(b, selected)
-    Control.tint(b, if selected { .Some(Control.accent(NETWORK_KEY)) } else { .None })
+    Control.tint(b, if selected { .Some(accent(NETWORK_KEY)) } else { .None })
 }
 
 @repr(C) @derive(Copy, Eq)

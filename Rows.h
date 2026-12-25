@@ -13,10 +13,14 @@ static inline BOOL PUIsTrafficScope(PUScope scope) {
 }
 
 NSImage *PUAppIcon(NSString *bundle);
-NSString *PUPortScope(PUPort *port);
-NSString *PUPortType(PUPort *port);
-NSString *PUShare(double percent);
-NSString *PUGPUTime(double millisecondsPerSecond);
+static inline NSString *PUPortScope(PUPort *port) {
+    return (__bridge NSString *)pulse_port_scope((__bridge pulse_Object *)port);
+}
+static inline NSString *PUPortType(PUPort *port) {
+    return (__bridge NSString *)pulse_port_type((__bridge pulse_Object *)port);
+}
+static inline NSString *PUShare(double percent) { return (__bridge NSString *)pulse_share(percent); }
+static inline NSString *PUGPUTime(double time) { return (__bridge NSString *)pulse_gpu_label(time); }
 
 @interface PUProcessTable : NSTableView
 @property(nonatomic, copy) NSString *filter;
