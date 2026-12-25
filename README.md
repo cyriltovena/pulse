@@ -38,13 +38,13 @@ Click the red trace in the menu bar. Select **… → Open at Login** to start P
 
 ### Release archive
 
-Download the archive and its checksum from the same release. For version 0.1.3, use an empty folder and run these commands there.
+Download the archive and its checksum from the same release. For version 0.1.4, use an empty folder and run these commands there.
 
 ```sh
-shasum -a 256 -c pulse-0.1.3-macos-universal.tar.gz.sha256 &&
-tar -xzf pulse-0.1.3-macos-universal.tar.gz &&
-codesign --verify --deep --strict pulse-0.1.3-macos-universal/Pulse.app &&
-open "$PWD/pulse-0.1.3-macos-universal/Pulse.app"
+shasum -a 256 -c pulse-0.1.4-macos-universal.tar.gz.sha256 &&
+tar -xzf pulse-0.1.4-macos-universal.tar.gz &&
+codesign --verify --deep --strict pulse-0.1.4-macos-universal/Pulse.app &&
+open "$PWD/pulse-0.1.4-macos-universal/Pulse.app"
 ```
 
 The app has an ad hoc signature and no Apple notarization. The checksum verifies the download against the release. The signature checks bundle integrity. Neither establishes a verified developer identity. If macOS blocks launch, you can build from source. Keep the app in its own folder. To remove it, turn off **Open at Login**, quit Pulse and delete that folder.

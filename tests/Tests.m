@@ -4,6 +4,7 @@
 #import <assert.h>
 #import <arpa/inet.h>
 #import <libproc.h>
+#import <mach/mach_time.h>
 #import <spawn.h>
 #import <pthread.h>
 #import <sys/socket.h>
@@ -265,6 +266,25 @@ static void testTrafficClock(void) {
 static _Thread_local unsigned forksOnThread;
 static void countFork(void) { forksOnThread++; }
 
+// Include the helper in the CPU check. An input stuck at EOF can consume
+// a full core even when the parent sleeps and reports arrive on time.
+static void testMonitorCPU(void) {
+    pid_t children[16] = {0};
+    assert(proc_listchildpids(getpid(), children, sizeof children) > 0);
+    for (size_t i = 0; i < sizeof children / sizeof *children && children[i] > 0; i++) {
+        char name[64];
+        if (proc_name(children[i], name, sizeof name) <= 0 || strcmp(name, "nettop")) continue;
+        struct rusage_info_v0 usage;
+        assert(!proc_pid_rusage(children[i], RUSAGE_INFO_V0, (rusage_info_t *)&usage));
+        uint64_t elapsed = mach_absolute_time() - usage.ri_proc_start_abstime;
+        uint64_t cpu = usage.ri_user_time + usage.ri_system_time;
+        printf("Network helper used %.2f%% of one core during the loopback test\n", 100. * cpu / elapsed);
+        assert(cpu < elapsed / 2);
+        return;
+    }
+    assert(0 && "Missing nettop child");
+}
+
 static void testTraffic(void) {
     assert(pthread_atfork(countFork, NULL, NULL) == 0);
     uint16_t port;
@@ -303,6 +323,7 @@ static void testTraffic(void) {
         puts("SKIP  No process traffic readings for loopback");
         return;
     }
+    testMonitorCPU();
     pulse_Traffic rates = [sample ratesFor:target];
     assert(rates.pid == target.pid && rates.down > 0 && rates.up > 0);
     target.start++;
