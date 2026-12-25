@@ -5,7 +5,7 @@ priv struct PollFD { pub fd: i32, pub events: i16, pub returned: i16 }
 
 @repr(C) @derive(Copy)
 priv struct Monitor {
-    terminal: i32
+    input: i32
     pid: i32
     retry: f64
     offset: f64
@@ -13,12 +13,18 @@ priv struct Monitor {
 }
 
 priv extern service Nettop {
-    fn limit(name: i32) -> i64 = "sysconf"
-    fn fork(mut fd: i32, name: u64, settings: u64, size: u64) -> i32 = "forkpty"
-    fn signal(sig: i32, handler: u64) -> u64 = "signal"
+    fn pipe(@ptr mut pair: [i32]) -> i32 = "pipe"
     fn close(fd: i32) -> i32 = "close"
-    fn exec(name: std.ffi.CStr, @ptr args: [u64], @ptr env: [u64]) -> i32 = "execve"
-    fn exit(code: i32) = "_exit"
+    fn actions(mut files: u64) -> i32 = "posix_spawn_file_actions_init"
+    fn free_actions(mut files: u64) -> i32 = "posix_spawn_file_actions_destroy"
+    fn redirect(mut files: u64, fd: i32, target: i32) -> i32 = "posix_spawn_file_actions_adddup2"
+    fn open(mut files: u64, fd: i32, path: std.ffi.CStr, flags: i32, mode: u16) -> i32 = "posix_spawn_file_actions_addopen"
+    fn attributes(mut attrs: u64) -> i32 = "posix_spawnattr_init"
+    fn free_attributes(mut attrs: u64) -> i32 = "posix_spawnattr_destroy"
+    fn flags(mut attrs: u64, flags: i16) -> i32 = "posix_spawnattr_setflags"
+    fn defaults(mut attrs: u64, @ptr signals: [u32]) -> i32 = "posix_spawnattr_setsigdefault"
+    fn mask(mut attrs: u64, @ptr signals: [u32]) -> i32 = "posix_spawnattr_setsigmask"
+    fn spawn(mut pid: i32, name: std.ffi.CStr, mut files: u64, mut attrs: u64, @ptr args: [u64], @ptr env: [u64]) -> i32 = "posix_spawn"
     fn control(fd: i32, key: i32, ...value: i32) -> i32 = "fcntl"
     fn wait(pid: i32, status: u64, options: i32) -> i32 = "waitpid"
     fn error() -> std.ffi.Ptr<i32> = "__error"
@@ -113,28 +119,40 @@ pub fn rates_for(this: Object, cmd: Selector, move process: Process) -> Traffic 
 @c_fn("pu_interface_type")
 pub fn interface_type(this: Object, cmd: Selector) -> std.ffi.CStr { c"external" }
 
-// Keep nettop line-buffered on a terminal. Closing the master also sends
-// SIGHUP if Pulse exits. Prepare both null-terminated vectors before fork.
-// No allocation, Objective-C call, shell or inherited user environment.
-priv fn start_nettop(mut terminal: i32, interface: std.ffi.CStr) -> i32 needs { Nettop } {
-    // CStr is an enum in Blood. execve needs packed pointer arrays.
+// A worker must not fork while AppKit holds Objective-C runtime locks.
+// Spawn directly with only the three standard descriptors and a fixed environment.
+priv fn spawn_nettop(output: i32, interface: std.ffi.CStr) -> i32 needs { Nettop } {
+    let files: u64 = 0
+    if Nettop.actions(mut files) != 0 { return -1 }
+    defer { let _ = Nettop.free_actions(mut files) }
+    if Nettop.redirect(mut files, output, 1) != 0 ||
+       Nettop.open(mut files, 0, c"/dev/null", 0, 0) != 0 ||
+       Nettop.open(mut files, 2, c"/dev/null", 1, 0) != 0 { return -1 }
+
+    let attrs: u64 = 0
+    if Nettop.attributes(mut attrs) != 0 { return -1 }
+    defer { let _ = Nettop.free_attributes(mut attrs) }
+    // CLOEXEC_DEFAULT | SETSIGDEF | SETSIGMASK. Even if the worker blocks
+    // SIGPIPE, nettop must exit on its next write when Pulse closes the pipe.
+    if Nettop.flags(mut attrs, 0x400c) != 0 || Nettop.defaults(mut attrs, [0x1000]) != 0 ||
+       Nettop.mask(mut attrs, [0]) != 0 { return -1 }
+
     let args = [c"/usr/bin/nettop".as_ptr(), c"-P".as_ptr(), c"-n".as_ptr(), c"-x".as_ptr(),
                 c"-t".as_ptr(), interface.as_ptr(), c"-s".as_ptr(), c"1".as_ptr(),
                 c"-J".as_ptr(), c"bytes_in,bytes_out".as_ptr(), c"-L".as_ptr(), c"0".as_ptr(), 0]
-    let env = [c"LANG=C".as_ptr(), c"TERM=dumb".as_ptr(), c"PATH=/usr/bin:/bin".as_ptr(), 0]
-    let limit = Nettop.limit(5)
-    if limit <= 0 || limit > 2147483647 { return -1 }
-    let pid = Nettop.fork(mut terminal, 0, 0, 0)
-    if pid == 0 {
-        let _ = Nettop.signal(1, 0)
-        let fd: i32 = 3
-        while fd.to_i64() < limit {
-            let _ = Nettop.close(fd)
-            fd += 1
-        }
-        let _ = Nettop.exec(c"/usr/bin/nettop", args, env)
-        Nettop.exit(127)
-    }
+    // Darwin stdio line buffering keeps small reports current without a pseudo-terminal.
+    let env = [c"LANG=C".as_ptr(), c"TERM=dumb".as_ptr(), c"PATH=/usr/bin:/bin".as_ptr(), c"STDBUF1=L".as_ptr(), 0]
+    let pid: i32 = -1
+    if Nettop.spawn(mut pid, c"/usr/bin/nettop", mut files, mut attrs, args, env) != 0 { return -1 }
+    pid
+}
+
+priv fn start_nettop(mut input: i32, interface: std.ffi.CStr) -> i32 needs { Nettop } {
+    let pair: [i32; 2] = [-1, -1]
+    if Nettop.pipe(mut pair) != 0 { return -1 }
+    defer { let _ = Nettop.close(pair[1]) }
+    let pid = if Nettop.control(pair[0], 2, 1) == 0 { spawn_nettop(pair[1], interface) } else { -1 }
+    if pid > 0 { input = pair[0] } else { let _ = Nettop.close(pair[0]) }
     pid
 }
 
@@ -147,8 +165,7 @@ pub fn start_monitor(this: Object, cmd: Selector) {
         if state.pid > 0 || now < state.retry { return }
         state.retry = now + 15.0
         state.stale = 0
-        state.pid = start_nettop(mut state.terminal, Nettop.interface(this))
-        if state.pid > 0 { let _ = Nettop.control(state.terminal, 2, 1) }
+        state.pid = start_nettop(mut state.input, Nettop.interface(this))
         data.write(state)
     }
 }
@@ -160,11 +177,11 @@ pub fn reap(child: u64) {
     }
 }
 
-priv fn close_terminal(reader: Object) needs { Runtime, AppKit, Nettop, Queue, std.Unsafe } {
+priv fn close_monitor_pipe(reader: Object) needs { Runtime, AppKit, Nettop, Queue, std.Unsafe } {
     let data = record_data<Monitor>(reader)
     let state = data.read()
     if state.pid <= 0 { return }
-    let _ = Nettop.close(state.terminal)
+    let _ = Nettop.close(state.input)
     let child = state.pid
     state.pid = 0
     data.write(state)
@@ -174,13 +191,13 @@ priv fn close_terminal(reader: Object) needs { Runtime, AppKit, Nettop, Queue, s
 
 @c_fn("pu_stop_monitor")
 pub fn stop_monitor(this: Object, cmd: Selector) {
-    provide { Runtime, AppKit, Nettop, Queue, std.Unsafe } { close_terminal(this) }
+    provide { Runtime, AppKit, Nettop, Queue, std.Unsafe } { close_monitor_pipe(this) }
 }
 
 @c_fn("pu_close_monitor")
 pub fn close_monitor(this: Object, cmd: Selector) {
     provide { Runtime, AppKit, Nettop, Queue, std.Unsafe } {
-        close_terminal(this)
+        close_monitor_pipe(this)
         Runtime.dealloc(this, Runtime.named(c"PUTrafficReader"))
     }
 }
@@ -191,11 +208,11 @@ pub fn read_report(this: Object, cmd: Selector) -> Option<Object> {
         let state = record_data<Monitor>(this).read()
         if state.pid <= 0 { return .None }
         let report = NS.empty_data(NS.buffers())
-        let stream = PollFD { fd: state.terminal, events: 1, returned: 0 }
+        let stream = PollFD { fd: state.input, events: 1, returned: 0 }
         let bytes: [u8; 4096] = [0; 4096]
         // Wait on the worker only. Drain a burst until its last full line.
         while Nettop.poll(mut stream, 1, if NS.length(report) > 0 { 3 } else { 100 }) > 0 {
-            let n = Nettop.read(state.terminal, mut bytes, 4096)
+            let n = Nettop.read(state.input, mut bytes, 4096)
             if n <= 0 || NS.length(report) + n.to_u64() > 262144 {
                 Nettop.stop(this)
                 return .None

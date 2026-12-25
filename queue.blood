@@ -43,8 +43,7 @@ priv fn start_sampling(sampler: Object) -> Object needs { Runtime, Queue, Timer 
     Timer.event(timer, Timer.tick())
     Timer.on_cancel(timer, Timer.cancel_sampler())
     Timer.schedule(timer, 0, 1000000000, 65000000)
-    // The first read starts a terminal for nettop. Let AppKit finish its
-    // launch notification and release the loader lock before that fork.
+    // Start the first read after AppKit returns from its launch notification.
     // The queued resume owns a reference even if cancellation wins.
     Timer.retain(timer)
     Queue.submit(main_queue(), timer.raw, Timer.resume_sampler())

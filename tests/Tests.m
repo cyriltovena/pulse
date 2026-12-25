@@ -5,6 +5,7 @@
 #import <arpa/inet.h>
 #import <libproc.h>
 #import <spawn.h>
+#import <pthread.h>
 #import <sys/socket.h>
 #import <sys/wait.h>
 #import <unistd.h>
@@ -259,7 +260,13 @@ static void testTrafficClock(void) {
     puts("PASS  Network clock rollover, stale reports, restart and fresh baseline");
 }
 
+// AppKit can hold runtime locks while the sampler starts nettop. Entering
+// the fork handlers on that worker can block both threads indefinitely.
+static _Thread_local unsigned forksOnThread;
+static void countFork(void) { forksOnThread++; }
+
 static void testTraffic(void) {
+    assert(pthread_atfork(countFork, NULL, NULL) == 0);
     uint16_t port;
     int server = localSocket(SOCK_STREAM, &port);
     int client = socket(AF_INET, SOCK_STREAM, 0);
@@ -281,7 +288,9 @@ static void testTraffic(void) {
         assert(recv(peer, buffer, sizeof(buffer), MSG_WAITALL) == sizeof(buffer));
         if (i) usleep(970000);
         double wall = NSDate.date.timeIntervalSince1970;
+        unsigned before = forksOnThread;
         [reader startIfNeeded];
+        assert(forksOnThread == before);
         sample = [reader read:&target count:1 wall:wall seconds:i ? wall - prior : 0];
         prior = wall;
         if (!i) assert(!sample.count);
