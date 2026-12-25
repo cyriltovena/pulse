@@ -1,4 +1,5 @@
 BLOOD ?= $(HOME)/.blood/bin/blood
+ICON_BLOOD = $(if $(findstring /,$(BLOOD)),$(abspath $(BLOOD)),$(BLOOD))
 export MACOSX_DEPLOYMENT_TARGET = 15.0
 APP = build/Pulse.app/Contents
 BIN = $(APP)/MacOS/Pulse
@@ -18,9 +19,9 @@ build/lib%.dylib build/%.h: %.blood $(BLOOD_SOURCES) Makefile
 	@# Blood preserves timestamps when its output bytes match the cache.
 	touch -c build/lib$*.dylib build/$*.h
 
-build/%-heart.png build/%-liquid.png build/%.icns: Makefile Icon.m Heart.metal Liquid.metal
+build/%-heart.png build/%-liquid.png build/%.icns: Makefile $(wildcard tools/icon/*.blood) Heart.metal Liquid.metal
 	mkdir -p build/Pulse.iconset
-	$(CLANG) Icon.m -framework AppKit -framework Metal -o build/icon
+	cd tools/icon && $(ICON_BLOOD) build icon.main --release -o ../../build/icon
 	build/icon
 	iconutil -c icns build/Pulse.iconset
 

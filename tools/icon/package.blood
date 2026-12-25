@@ -1,0 +1,30 @@
+Package {
+    name: "icon"
+    entry: "icon.main"
+    toolchain: "0.0.22"
+    ffi: Ffi {
+        symbols: [
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_release", "objc_autorelease",
+            "alloc", "new", "NSString", "stringWithUTF8String:", "stringWithContentsOfFile:encoding:error:",
+            "stringByAppendingString:", "sel_registerName", "objc_msgSend", "NSLog",
+            "NSDeviceRGBColorSpace", "NSBitmapImageRep",
+            "initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:",
+            "bitmapData", "bytesPerRow", "CGImage", "NSDictionary", "dictionary",
+            "representationUsingType:properties:", "writeToFile:atomically:",
+            "MTLCreateSystemDefaultDevice", "newLibraryWithSource:options:error:", "newFunctionWithName:",
+            "newComputePipelineStateWithFunction:error:", "device", "MTLTextureDescriptor",
+            "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "setStorageMode:", "setUsage:",
+            "newTextureWithDescriptor:", "newCommandQueue", "commandBuffer", "computeCommandEncoder",
+            "setComputePipelineState:", "setTexture:atIndex:", "dispatchThreads:threadsPerThreadgroup:",
+            "endEncoding", "commit", "waitUntilCompleted", "status", "error",
+            "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "NSGraphicsContext", "saveGraphicsState",
+            "restoreGraphicsState", "graphicsContextWithBitmapImageRep:", "setCurrentContext:",
+            "CGContext", "CGContextScaleCTM", "CGContextSetInterpolationQuality", "CGContextDrawImage",
+            "NSBezierPath", "bezierPathWithRoundedRect:xRadius:yRadius:", "setLineWidth:", "stroke",
+            "NSColor", "colorWithSRGBRed:green:blue:alpha:", "setStroke", "NSGradient",
+            "initWithStartingColor:endingColor:", "drawInBezierPath:angle:", "NSShadow",
+            "setShadowBlurRadius:", "setShadowColor:", "set"
+        ]
+        macos: Link { frameworks: ["AppKit", "CoreGraphics", "Metal"] }
+    }
+}
