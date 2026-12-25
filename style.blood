@@ -17,8 +17,9 @@ pub fn accent(metric: u32) -> Object needs { Control } {
 }
 
 priv const LEFT: i64 = 0
-priv const RIGHT: i64 = 1
-priv const CENTER: i64 = 2
+// NSTextAlignment uses the iOS values on arm64 macOS.
+priv const CENTER: i64 = 1
+priv const RIGHT: i64 = 2
 priv const SOURCE_OVER: u64 = 2
 
 priv extern service Paint {
@@ -78,8 +79,8 @@ pub fn digits(size: f64, weight: f64) -> Object needs { Paint } { Paint.digits(P
 priv fn paragraph(alignment: i64) -> Object needs { AppKit, Runtime, Paint } {
     let key = match alignment {
         0 => c"puLeft"
-        1 => c"puRight"
-        2 => c"puCenter"
+        1 => c"puCenter"
+        2 => c"puRight"
         3 => c"puJustified"
         _ => c"puNatural"
     }
@@ -94,14 +95,16 @@ priv fn paragraph(alignment: i64) -> Object needs { AppKit, Runtime, Paint } {
 }
 
 @export("pulse_text")
-pub fn draw_text(move label: Object, move box: Rect, move face: Object, move ink: Object, alignment: i64) {
-    provide { AppKit, Runtime, Paint, Collections, std.Unsafe } {
-        let height = (Paint.ascender(face) - Paint.descender(face) + Paint.leading(face)).ceil()
-        let area = rect(box.x, (mid_y(box) - height / 2.0).round(), box.width, height + 2.0)
-        let attrs = attributes([Paint.font_key().read(), Paint.ink_key().read(), Paint.style_key().read()],
-                               [face, ink, paragraph(alignment)])
-        Paint.draw(label, area, attrs)
-    }
+pub fn draw_text_bridge(move label: Object, move box: Rect, move face: Object, move ink: Object, alignment: i64) {
+    provide { AppKit, Runtime, Paint, Collections, std.Unsafe } { draw_text(label, box, face, ink, alignment) }
+}
+
+priv fn draw_text(label: Object, box: Rect, face: Object, ink: Object, alignment: i64) needs { AppKit, Runtime, Paint, Collections, std.Unsafe } {
+    let height = (Paint.ascender(face) - Paint.descender(face) + Paint.leading(face)).ceil()
+    let area = rect(box.x, (mid_y(box) - height / 2.0).round(), box.width, height + 2.0)
+    let attrs = attributes([Paint.font_key().read(), Paint.ink_key().read(), Paint.style_key().read()],
+                           [face, ink, paragraph(alignment)])
+    Paint.draw(label, area, attrs)
 }
 
 priv fn symbol_image(name: Object, size: f64, ink: Object) -> Option<Object>
@@ -134,15 +137,17 @@ priv fn draw_image(image: Object, box: Rect) needs { Paint } {
 }
 
 @export("pulse_symbol")
-pub fn draw_symbol(move name: Object, move box: Rect, move ink: Object) {
-    provide { Runtime, AppKit, NS, Heart, Paint, Collections, std.Unsafe } {
-        let image = symbol_image(name, box.height, ink) ?? return
-        let size = Paint.size(image)
-        let ratio = std.num.min(box.width / size.width, box.height / size.height)
-        let w = size.width * ratio
-        let h = size.height * ratio
-        draw_image(image, rect(mid_x(box) - w / 2.0, mid_y(box) - h / 2.0, w, h))
-    }
+pub fn draw_symbol_bridge(move name: Object, move box: Rect, move ink: Object) {
+    provide { Runtime, AppKit, NS, Heart, Paint, Collections, std.Unsafe } { draw_symbol(name, box, ink) }
+}
+
+priv fn draw_symbol(name: Object, box: Rect, ink: Object) needs { Runtime, AppKit, NS, Heart, Paint, Collections, std.Unsafe } {
+    let image = symbol_image(name, box.height, ink) ?? return
+    let size = Paint.size(image)
+    let ratio = std.num.min(box.width / size.width, box.height / size.height)
+    let w = size.width * ratio
+    let h = size.height * ratio
+    draw_image(image, rect(mid_x(box) - w / 2.0, mid_y(box) - h / 2.0, w, h))
 }
 
 @export("pulse_round")

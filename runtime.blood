@@ -3,6 +3,11 @@ namespace pulse
 // AppKit calls these implementations through the Objective-C runtime. The
 // method encodings below describe the arm64 ABI, including self and _cmd.
 priv extern service Runtime {
+    fn named(name: std.ffi.CStr) -> Object = "objc_getClass"
+    fn class_of(instance: Object) -> Object = "object_getClass"
+    fn add_ivar(cls: Object, name: std.ffi.CStr, bytes: u64, align: u8, encoding: std.ffi.CStr) -> bool = "class_addIvar"
+    fn ivar(cls: Object, name: std.ffi.CStr) -> Object = "class_getInstanceVariable"
+    fn offset(ivar: Object) -> i64 = "ivar_getOffset"
     fn subclass(parent: Object, name: std.ffi.CStr, extra: u64) -> Object = "objc_allocateClassPair"
     fn method(cls: Object, sel: Selector, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn register(cls: Object) = "objc_registerClassPair"
@@ -12,6 +17,9 @@ priv extern service Runtime {
     @objc_class("NSView") fn view() -> Object
     @objc("alloc") fn alloc(cls: Object) -> Object
     @objc("new") fn new(cls: Object) -> Object
+    @c_symbol("pu_property") fn property() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_accept") fn accept() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> bool>
+    @c_symbol("pu_set_timeline") fn set_timeline() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("pu_true") fn yes() -> std.ffi.CFn<fn(Object, Selector) -> bool>
 }
 
@@ -33,9 +41,40 @@ priv fn keep(owner: Object, key: std.ffi.CStr, value: Option<Object>) needs { Ru
     Runtime.associate(owner, AppKit.selector(key), value, 1)
 }
 
+@c_fn("pu_accept")
+pub fn accept_event(this: Object, cmd: Selector, event: Option<Object>) -> bool { true }
+
+@c_fn("pu_property")
+pub fn property(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime } { Runtime.associated(this, cmd) }
+}
+
+@c_fn("pu_set_timeline")
+pub fn set_timeline(this: Object, cmd: Selector, timeline: Object) {
+    provide { Runtime, AppKit } { keep(this, c"timeline", .Some(timeline)) }
+}
+
+priv fn timeline_property(cls: Object) needs { Runtime, AppKit } {
+    method(cls, c"timeline", Runtime.property().raw(), c"@@:")
+    method(cls, c"setTimeline:", Runtime.set_timeline().raw(), c"v@:@")
+}
+
+// The runtime zeroes this private storage and aligns it to eight bytes.
+// Store only flat scalar state. AppKit and the associations own all objects.
+priv fn add_storage<T>(cls: Object, name: std.ffi.CStr) needs { Runtime } {
+    let ok = Runtime.add_ivar(cls, name, std.mem.size_of<T>(), 3, c"?")
+    assert ok
+}
+
+priv fn storage<T>(this: Object, name: std.ffi.CStr) -> std.ffi.MutPtr<T> needs { Runtime, std.Unsafe } {
+    let ivar = Runtime.ivar(Runtime.class_of(this), name)
+    std.ffi.MutPtr.from_raw<T>(this.raw + Runtime.offset(ivar).to_u64())
+}
+
 @export("pulse_register")
-pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart } {
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles } {
     register_search()
     register_heart()
+    register_buttons()
     true
 }

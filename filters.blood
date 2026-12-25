@@ -201,7 +201,8 @@ pub fn refresh_filters(bar: Filters, mut shown: ListView, view: ListView) -> Lis
     // Samples change while the user scrubs. The controls only change when
     // the selection or the layout changes. Leave the field editor alone.
     if shown == view { return order }
-    let change_tabs = shown.state.scope != view.state.scope || shown.detail != view.detail
+    let previous = shown.state.scope
+    let change_tabs = previous != view.state.scope || shown.detail != view.detail
     shown = view
     let state = view.state
     if !change_tabs {
@@ -221,7 +222,9 @@ pub fn refresh_filters(bar: Filters, mut shown: ListView, view: ListView) -> Lis
     for i in 0..bar.scopes.len {
         let b = bar.scopes[i]
         AppKit.hidden(b, view.detail || group(i.to_i64()) != kind)
-        Control.select(b, state.scope == i.to_i64())
+        if i.to_i64() == previous || i.to_i64() == state.scope {
+            Control.select(b, state.scope == i.to_i64())
+        }
     }
     AppKit.hidden(bar.search, view.detail)
     AppKit.hidden(bar.primary, view.detail)

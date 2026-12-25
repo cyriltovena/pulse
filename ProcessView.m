@@ -18,14 +18,14 @@
 - (instancetype)initWithTimeline:(PUTimeline *)timeline {
     if (!(self = [super initWithFrame:NSMakeRect(0, 0, 430, 378)])) return nil;
     _timeline = timeline;
-    _back = [[PUButton alloc] initWithFrame:NSMakeRect(2, 4, 108, 27)];
+    _back = [[NSClassFromString(@"PUButton") alloc] initWithFrame:NSMakeRect(2, 4, 108, 27)];
     _back.symbol = @"chevron.left";
     _back.title = _back.accessibilityLabel = @"Back to list";
     _back.target = self;
     _back.action = @selector(back:);
     _back.tint = NSColor.whiteColor;
     [self addSubview:_back];
-    _stop = [[PUButton alloc] initWithFrame:NSMakeRect(352, 4, 75, 27)];
+    _stop = [[NSClassFromString(@"PUButton") alloc] initWithFrame:NSMakeRect(352, 4, 75, 27)];
     _stop.symbol = @"stop.circle";
     _stop.title = @"Stop";
     _stop.tint = PUColor(0xff9ca7);

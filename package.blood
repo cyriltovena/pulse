@@ -16,7 +16,7 @@ Package {
             "sizeForAvailableHeight:", "setContentSize:", "setFrameTopLeftPoint:", "isVisible",
             "orderOut:", "goLive", "makeKeyAndOrderFront:", "makeFirstResponder:", "pulse_menu",
             "pulse_menu_state", "pulse_popup", "pulse_toggle_panel",
-            "PUButton", "PUMetricButton", "alloc", "initWithFrame:", "addSubview:", "objc_release",
+            "alloc", "initWithFrame:", "addSubview:", "objc_release",
             "setFrame:", "setTag:", "tag", "setSymbol:", "setSelected:", "setTint:", "setTimeline:",
             "setNeedsDisplay:", "setAccessibilityLabel:", "setAccessibilityHelp:",
             "setAccessibilityValue:", "setAccessibilitySelected:",
@@ -70,7 +70,17 @@ Package {
             "saveGraphicsState", "restoreGraphicsState", "NSRectClip", "NSRectFill", "NSGradient",
             "initWithColors:", "initWithStartingColor:endingColor:", "drawInRect:angle:",
             "drawInBezierPath:angle:", "initWithContentsOfURL:", "fmod", "pulse_dot",
-            "pulse_stroke", "pulse_trace", "pulse_scale"
+            "pulse_stroke", "pulse_trace", "pulse_scale",
+            "NSButton", "updateTrackingAreas", "mouseDown:", "setBordered:", "setFont:", "font",
+            "isEnabled", "isHighlighted", "isEqual:", "NSTrackingArea",
+            "initWithRect:options:owner:userInfo:", "removeTrackingArea:", "addTrackingArea:", "NSCursor",
+            "pointingHandCursor", "addCursorRect:cursor:", "pu_init_button", "pu_selected", "pu_select",
+            "pu_set_symbol", "pu_set_tint", "pu_track", "pu_hover", "pu_cursor", "pu_paint_button",
+            "pu_set_process", "pu_press", "objc_getClass", "object_getClass", "class_addIvar",
+            "class_getInstanceVariable", "ivar_getOffset", "pu_property", "pu_accept", "pu_set_timeline",
+            "metric", "range", "end", "index", "peak", "history", "frame", "sample", "samples",
+            "inspecting", "locked", "cursor", "hasSuffix:", "substringToIndex:",
+            "componentsSeparatedByString:", "pu_paint_tile"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

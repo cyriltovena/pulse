@@ -13,7 +13,7 @@
 - (BOOL)acceptsFirstResponder { return YES; }
 
 - (PUButton *)button:(NSString *)title action:(SEL)action {
-    PUButton *button = [PUButton new];
+    PUButton *button = [NSClassFromString(@"PUButton") new];
     button.title = button.accessibilityLabel = title;
     button.target = self;
     button.action = action;

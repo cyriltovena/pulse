@@ -24,21 +24,7 @@ NSImage *PUAppIcon(NSString *bundle) {
 
 @interface PUStopButton : PUButton
 @property(nonatomic) PUProcess *process;
-@property(nonatomic, weak) PUProcessTable *table;
-@end
-@implementation PUStopButton {
-    PUProcess *_pressed;
-}
-- (void)mouseDown:(NSEvent *)event {
-    // Keep the mouse-down identity if a sample reorders the list mid-click.
-    _pressed = _process;
-    [super mouseDown:event];
-    _pressed = nil;
-}
-- (void)requestStop:(id)sender {
-    PUProcess *process = _pressed ?: _process;
-    if (process && _table.requestStop) _table.requestStop(process);
-}
+@property(nonatomic, readonly) PUProcess *pressed;
 @end
 
 @interface PUProcessCell : NSTableCellView
@@ -60,7 +46,7 @@ NSImage *PUAppIcon(NSString *bundle) {
 - (BOOL)isFlipped { return YES; }
 - (BOOL)accessibilityPerformPress {
     if (!_process) return NO;
-    PUProcessTable *table = _stopButton.table;
+    PUProcessTable *table = (PUProcessTable *)_stopButton.target;
     if (_detailRow.tasks > 1) table.showMembers(_process);
     else table.inspect(_process);
     return YES;
@@ -202,6 +188,10 @@ NSImage *PUAppIcon(NSString *bundle) {
     return (__bridge PUProcess *)[self detailAtRow:row].owner;
 }
 
+- (void)requestStop:(PUStopButton *)sender {
+    PUProcess *process = sender.pressed ?: sender.process;
+    if (process && self.requestStop) self.requestStop(process);
+}
 - (void)mouseDown:(NSEvent *)event {
     // A row opens an inspector, independent of AppKit selection state.
     // Preserve the pressed identity if the live table reorders before release.
@@ -332,12 +322,11 @@ NSImage *PUAppIcon(NSString *bundle) {
         cell = [[PUProcessCell alloc] initWithFrame:NSMakeRect(0, 0, column.width, self.rowHeight)];
         cell.identifier = @"usage";
         cell.wantsLayer = YES;
-        PUStopButton *stop = [[PUStopButton alloc] initWithFrame:NSMakeRect(389, 6, 39, 21)];
+        PUStopButton *stop = [[NSClassFromString(@"PUStopButton") alloc] initWithFrame:NSMakeRect(389, 6, 39, 21)];
         stop.title = @"Stop";
         stop.tint = PUColor(0xff9ca7);
         stop.font = PUFont(11, NSFontWeightSemibold);
-        stop.table = self;
-        stop.target = stop;
+        stop.target = self;
         stop.action = @selector(requestStop:);
         cell.stopButton = stop;
         [cell addSubview:stop];

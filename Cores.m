@@ -50,7 +50,7 @@ static NSDictionary<NSNumber *, NSString *> *clusterTypes(void) {
         if ([kind isEqual:@"E"]) _efficient++;
         if ([kind isEqual:@"P"]) _performance++;
         [labels addObject:[NSString stringWithFormat:@"%@%lu", kind ?: @"#", i]];
-        PUButton *tile = [[PUButton alloc] initWithFrame:NSMakeRect(3 + 216 * (i % 2), 90 + 42 * (i / 2), 208, 36)];
+        PUButton *tile = [[NSClassFromString(@"PUButton") alloc] initWithFrame:NSMakeRect(3 + 216 * (i % 2), 90 + 42 * (i / 2), 208, 36)];
         tile.tag = i;
         tile.target = self;
         tile.action = @selector(selectCore:);

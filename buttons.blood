@@ -1,0 +1,201 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct ButtonFlags { selected: bool, hovered: bool }
+
+priv extern service Buttons {
+    @objc_class("NSButton") fn button() -> Object
+    @objc_super("initWithFrame:") fn init(view: Object, cls: Object, move box: Rect) -> Option<Object>
+    @objc_super("updateTrackingAreas") fn update(view: Object, cls: Object)
+    @objc_super("mouseDown:") fn down(view: Object, cls: Object, event: Object)
+    @objc("setBordered:") fn bordered(button: Object, value: bool)
+    @objc("setFont:") fn font(button: Object, face: Object)
+    @objc("font") fn face(button: Object) -> Object
+    @objc("isEnabled") fn enabled(button: Object) -> bool
+    @objc("isHighlighted") fn highlighted(button: Object) -> bool
+    @objc("isEqual:") fn equal(value: Object, other: Object) -> bool
+    @objc_class("NSTrackingArea") fn tracking() -> Object
+    @objc("initWithRect:options:owner:userInfo:")
+    fn area(obj: Object, move box: Rect, options: u64, owner: Object, info: Option<Object>) -> Object
+    @objc("removeTrackingArea:") fn remove(view: Object, area: Object)
+    @objc("addTrackingArea:") fn add(view: Object, area: Object)
+    @objc_class("NSCursor") fn cursors() -> Object
+    @objc("pointingHandCursor") fn hand(cls: Object) -> Object
+    @objc("addCursorRect:cursor:") fn cursor_rect(view: Object, move box: Rect, cursor: Object)
+    @c_symbol("pu_init_button") fn init_button() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> Option<Object>>
+    @c_symbol("pu_selected") fn selected() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_select") fn select() -> std.ffi.CFn<fn(Object, Selector, bool) -> ()>
+    @c_symbol("pu_set_symbol") fn set_symbol() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_set_tint") fn set_tint() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_track") fn track() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_hover") fn hover() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_cursor") fn cursor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_paint_button") fn paint_button() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+    @c_symbol("pu_set_process") fn set_process() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_press") fn press() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+}
+
+priv fn register_buttons() needs { Runtime, AppKit, Buttons, Tiles } {
+    let cls = Runtime.subclass(Buttons.button(), c"PUButton", 0)
+    add_storage<ButtonFlags>(cls, c"_puButton")
+    method(cls, c"initWithFrame:", Buttons.init_button().raw(), c"@@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"acceptsFirstMouse:", Runtime.accept().raw(), c"B@:@")
+    method(cls, c"selected", Buttons.selected().raw(), c"B@:")
+    method(cls, c"setSelected:", Buttons.select().raw(), c"v@:B")
+    method(cls, c"hovered", Buttons.selected().raw(), c"B@:")
+    method(cls, c"symbol", Runtime.property().raw(), c"@@:")
+    method(cls, c"setSymbol:", Buttons.set_symbol().raw(), c"v@:@")
+    method(cls, c"tint", Runtime.property().raw(), c"@@:")
+    method(cls, c"setTint:", Buttons.set_tint().raw(), c"v@:@")
+    method(cls, c"updateTrackingAreas", Buttons.track().raw(), c"v@:")
+    method(cls, c"mouseEntered:", Buttons.hover().raw(), c"v@:@")
+    method(cls, c"mouseExited:", Buttons.hover().raw(), c"v@:@")
+    method(cls, c"resetCursorRects", Buttons.cursor().raw(), c"v@:")
+    method(cls, c"drawRect:", Buttons.paint_button().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(cls)
+    register_tile(cls)
+    register_stop_button(cls)
+}
+
+priv fn register_stop_button(parent: Object) needs { Runtime, AppKit, Buttons } {
+    let cls = Runtime.subclass(parent, c"PUStopButton", 0)
+    method(cls, c"process", Runtime.property().raw(), c"@@:")
+    method(cls, c"setProcess:", Buttons.set_process().raw(), c"v@:@")
+    method(cls, c"pressed", Runtime.property().raw(), c"@@:")
+    method(cls, c"mouseDown:", Buttons.press().raw(), c"v@:@")
+    Runtime.register(cls)
+}
+
+@c_fn("pu_init_button")
+pub fn init_button(this: Object, cmd: Selector, move box: Rect) -> Option<Object> {
+    provide { Runtime, AppKit, Buttons, Paint, std.Unsafe } {
+        // Super lookup must start at PUButton even when this is a tile.
+        let button = Buttons.init(this, Runtime.named(c"PUButton"), box) ?? return .None
+        Buttons.bordered(button, false)
+        AppKit.title(button, text(c""))
+        Buttons.font(button, font(12.0, Paint.medium().read()))
+        .Some(button)
+    }
+}
+
+priv fn button_flags(this: Object) -> std.ffi.MutPtr<ButtonFlags> needs { Runtime, std.Unsafe } {
+    storage<ButtonFlags>(this, c"_puButton")
+}
+
+@c_fn("pu_selected")
+pub fn button_flag(this: Object, cmd: Selector) -> bool {
+    provide { AppKit, Runtime, std.Unsafe } {
+        let flags = button_flags(this).read()
+        if cmd.raw == AppKit.selector(c"selected").raw { flags.selected } else { flags.hovered }
+    }
+}
+
+@c_fn("pu_select")
+pub fn select_button(this: Object, cmd: Selector, selected: bool) {
+    provide { Runtime, Control, std.Unsafe } {
+        let state = button_flags(this)
+        let flags = state.read()
+        if selected == flags.selected { return }
+        flags.selected = selected
+        state.write(flags)
+        Control.selected(this, selected)
+        Control.invalidate(this, true)
+    }
+}
+
+@c_fn("pu_set_symbol")
+pub fn set_symbol(this: Object, cmd: Selector, name: Option<Object>) {
+    provide { Runtime, AppKit } { keep(this, c"symbol", name) }
+}
+
+@c_fn("pu_set_tint")
+pub fn set_tint(this: Object, cmd: Selector, tint: Option<Object>) {
+    provide { Runtime, AppKit, Buttons, Control } {
+        let old = get(this, c"tint")
+        if old is .None && tint is .None { return }
+        if old is .Some(a) && tint is .Some(b) && (a.raw == b.raw || Buttons.equal(a, b)) { return }
+        keep(this, c"tint", tint)
+        Control.invalidate(this, true)
+    }
+}
+
+priv fn track_view(this: Object, cls: Object, options: u64) needs { Buttons, AppKit, Runtime, Menu } {
+    Buttons.update(this, cls)
+    if get(this, c"puTrackingArea") is .Some(old) { Buttons.remove(this, old) }
+    let area = Buttons.area(Runtime.alloc(Buttons.tracking()), Menu.bounds(this), options, this, .None)
+    keep(this, c"puTrackingArea", .Some(area))
+    Buttons.add(this, area)
+    Runtime.release(area)
+}
+
+@c_fn("pu_track")
+pub fn track_button(this: Object, cmd: Selector) {
+    provide { Buttons, AppKit, Runtime, Menu } {
+        // Enter and exit in the visible area, even when the app is inactive.
+        track_view(this, Runtime.named(c"PUButton"), 0x01 | 0x80 | 0x200)
+    }
+}
+
+@c_fn("pu_hover")
+pub fn hover_button(this: Object, cmd: Selector, event: Option<Object>) {
+    provide { Control, AppKit, Runtime, std.Unsafe } {
+        let state = button_flags(this)
+        let flags = state.read()
+        flags.hovered = cmd.raw == AppKit.selector(c"mouseEntered:").raw
+        state.write(flags)
+        Control.invalidate(this, true)
+    }
+}
+
+priv fn hand_cursor(this: Object) needs { Buttons, Menu } {
+    Buttons.cursor_rect(this, Menu.bounds(this), Buttons.hand(Buttons.cursors()))
+}
+
+@c_fn("pu_cursor")
+pub fn button_cursor(this: Object, cmd: Selector) {
+    provide { Buttons, Menu } { if Buttons.enabled(this) { hand_cursor(this) } }
+}
+
+@c_fn("pu_paint_button")
+pub fn paint_button(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, Control, Buttons, Menu, NS, Paint, Heart, Collections, std.Unsafe } {
+        let flags = button_flags(this).read()
+        let enabled = Buttons.enabled(this)
+        let active = flags.hovered && enabled
+        let highlighted = Buttons.highlighted(this)
+        let box = Menu.bounds(this)
+        if flags.selected || active || highlighted {
+            let opacity = if highlighted { 0.22 } else if flags.selected { 0.14 } else { 0.075 }
+            rounded(box, 7.0, Paint.alpha(white(), opacity))
+        }
+        let ink = if !enabled { color(0x858591) }
+            else { get(this, c"tint") ?? (if active || flags.selected { white() } else { color(0xb1b1bd) }) }
+        let title = AppKit.read_title(this)
+        let titled = NS.length(title) > 0
+        if get(this, c"symbol") is .Some(symbol) {
+            let side = if AppKit.equal(symbol, text(c"circle.fill")) { 9.0 } else if titled { 14.0 } else { 16.0 }
+            let offset = ((if titled { 25.0 } else { box.width }) - side) / 2.0
+            draw_symbol(symbol, rect(offset, mid_y(box) - side / 2.0, side, side), ink)
+            box.x += 23.0
+            box.width -= 26.0
+        }
+        if titled { draw_text(title, box, Buttons.face(this), ink, CENTER) }
+    }
+}
+
+@c_fn("pu_set_process")
+pub fn set_process(this: Object, cmd: Selector, process: Option<Object>) {
+    provide { Runtime, AppKit } { keep(this, c"process", process) }
+}
+
+@c_fn("pu_press")
+pub fn press_stop(this: Object, cmd: Selector, event: Object) {
+    provide { Runtime, AppKit, Buttons } {
+        // The table can reuse the row during AppKit's mouse tracking loop.
+        // Retain the identity from mouse down until the action returns.
+        keep(this, c"pressed", get(this, c"process"))
+        defer keep(this, c"pressed", .None)
+        Buttons.down(this, Runtime.named(c"PUStopButton"), event)
+    }
+}

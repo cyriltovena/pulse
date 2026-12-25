@@ -34,69 +34,6 @@ static NSBezierPath *trace(const PUPlot *plot, PUMetric metric, NSRect rect,
     return (__bridge NSBezierPath *)pulse_trace(plot, metric, PURect(rect), (PUScale){low,high}, PURef(color), large);
 }
 
-@implementation PUMetricButton
-- (void)drawRect:(NSRect)dirty {
-    PUMetric metric = (PUMetric)self.tag;
-    NSColor *accent = PUAccent(metric);
-    NSRect r = self.bounds;
-    BOOL selected = _timeline.metric == metric;
-    NSBezierPath *background = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, .5, .5)
-                                                                xRadius:13 yRadius:13];
-    NSColor *tint = selected ? accent : NSColor.whiteColor;
-    [[[NSGradient alloc] initWithStartingColor:[tint colorWithAlphaComponent:selected ? .24 : .068]
-                                   endingColor:[tint colorWithAlphaComponent:selected ? .08 : .016]]
-        drawInBezierPath:background angle:90];
-    stroke(background, 1, [tint colorWithAlphaComponent:selected ? .6 : .1]);
-    if (self.hovered || self.highlighted)
-        PURound(r, 12, [NSColor.whiteColor colorWithAlphaComponent:self.highlighted ? .11 : .05]);
-    PUSymbol(PUSymbolName(metric), NSMakeRect(11, 11, 15, 15), accent);
-    PUText(PULabel(metric), NSMakeRect(30, 8, r.size.width - 32, 21), PUFont(12.5, NSFontWeightMedium),
-           selected ? NSColor.whiteColor : PUColor(0xccccd5), NSTextAlignmentLeft);
-
-    PUFrame *frame = _timeline.frame;
-    pulse_Sample s = frame.sample;
-    NSString *number = PUValue(metric, frame ? pulse_value(&s, metric) : -1);
-    NSString *unit = @"";
-    if ([number hasSuffix:@"%"]) {
-        unit = @"%";
-        number = [number substringToIndex:number.length - 1];
-    } else if ([number containsString:@" "]) {
-        NSArray *parts = [number componentsSeparatedByString:@" "];
-        number = parts[0];
-        unit = parts[1];
-    }
-    NSFont *font = PUDigits(26, NSFontWeightSemibold);
-    NSFont *small = PUFont([unit isEqual:@"%"] ? 17 : 12, NSFontWeightMedium);
-    CGFloat suffix = [unit sizeWithAttributes:@{NSFontAttributeName:small}].width;
-    CGFloat width = [number sizeWithAttributes:@{NSFontAttributeName:font}].width;
-    if (width + suffix > r.size.width - 20) {
-        font = PUDigits(22, NSFontWeightSemibold);
-        width = [number sizeWithAttributes:@{NSFontAttributeName:font}].width;
-    }
-    PUText(number, NSMakeRect(10, 29, width + 2, 32), font, NSColor.whiteColor, NSTextAlignmentLeft);
-    PUText(unit, NSMakeRect(12 + width, 36, suffix + 3, 25), small, PUColor(0xc4c4cf), NSTextAlignmentLeft);
-
-    PUHistory *h = _timeline.history;
-    NSRect spark = NSMakeRect(11, 67, r.size.width - 22, 17);
-    PUPlot plot;
-    project(&plot, _timeline, metric);
-    double min = plot.bounds.low, max = plot.bounds.high;
-    if (min < 0) {
-        PUText(h.count > 1 ? @"Unavailable" : @"Sampling…", spark, PUFont(11, NSFontWeightRegular),
-               PUColor(0xa6a6b0), NSTextAlignmentLeft);
-        return;
-    }
-    double span = MAX(max - min, metric == PUMemory ? 536870912. : metric == PUNetwork ? 1000 : 20);
-    double low = MAX(0, (max + min - span) / 2);
-    trace(&plot, metric, spark, low, low + span, accent, NO);
-    double value = frame ? pulse_value(&s, metric) : -1;
-    if (value >= 0) {
-        NSPoint p = NSMakePoint(xFor(s.time, plot.start, plot.end, spark), yFor(value, low, low + span, spark));
-        dot(p, 2.4, accent);
-    }
-}
-@end
-
 // A single drawing per sample. Core Animation moves the already drawn trace
 // and its tip. No display link or animation timer runs between measurements.
 // Keep the clipping layer in the same top-down coordinates as both views.

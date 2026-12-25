@@ -15,6 +15,7 @@ static PUButton *control(pulse_Object *button) {
 
 @implementation PUDashboard {
     pulse_Toolbar _toolbar;
+    pulse_ToolbarSelection _selection;
     pulse_Filters _filters;
     pulse_ListState _list;
     pulse_ListView _shown;
@@ -50,7 +51,7 @@ static PUButton *control(pulse_Object *button) {
 }
 
 - (PUButton *)button:(NSRect)frame title:(NSString *)title label:(NSString *)label action:(SEL)action {
-    PUButton *b = [[PUButton alloc] initWithFrame:frame];
+    PUButton *b = [[NSClassFromString(@"PUButton") alloc] initWithFrame:frame];
     b.title = title;
     b.target = self;
     b.action = action;
@@ -171,7 +172,7 @@ static PUButton *control(pulse_Object *button) {
     pulse_Sample s = frame ? frame.sample : (pulse_Sample){.cpu = -1, .memory = -1, .gpu = -1, .up = -1, .down = -1};
     BOOL back = _timeline.inspecting;
     PUMetric metric = _timeline.metric;
-    pulse_refresh_toolbar(&_toolbar, &s, metric, _timeline.range, back);
+    pulse_refresh_toolbar(&_toolbar, &_selection, &s, metric, _timeline.range, back);
     PUCheckAppKit();
     animated = animated && !back && (self.window.occlusionState & NSWindowOcclusionStateVisible) &&
                !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;

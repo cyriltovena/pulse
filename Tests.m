@@ -545,7 +545,7 @@ static void testDenseChart(void) {
 
 static PUButton *button(NSView *view, NSString *label) {
     for (NSView *child in view.subviews) {
-        if ([child isKindOfClass:PUButton.class] && [child.accessibilityLabel isEqual:label])
+        if ([child isKindOfClass:NSClassFromString(@"PUButton")] && [child.accessibilityLabel isEqual:label])
             return (PUButton *)child;
     }
     fprintf(stderr, "Missing control: %s\n", label.UTF8String);
@@ -569,7 +569,7 @@ static void press(NSWindow *window, unsigned short key) {
 
 static PUButton *visibleStop(NSView *view) {
     if (view.hidden) return nil;
-    if ([view isKindOfClass:PUButton.class] && [((PUButton *)view).title isEqual:@"Stop"])
+    if ([view isKindOfClass:NSClassFromString(@"PUButton")] && [((PUButton *)view).title isEqual:@"Stop"])
         return (PUButton *)view;
     for (NSView *child in view.subviews) {
         PUButton *match = visibleStop(child);
@@ -621,11 +621,22 @@ static void testControls(void) {
         }
         for (PUMetric i = PUCPU; i < PUMetricCount; i++) {
             PUButton *tile = button(view, PULabel(i));
-            assert([tile isKindOfClass:PUMetricButton.class] && tile.tag == i);
+            assert([tile isKindOfClass:NSClassFromString(@"PUMetricButton")] && tile.tag == i);
             assert(tile.target == view && [view respondsToSelector:tile.action]);
             assert([tile.accessibilityValue isEqual:@"—"] && tile.accessibilityHelp.length);
         }
-        assert([button(view, @"Live").symbol isEqual:@"circle.fill"]);
+        PUButton *live = button(view, @"Live");
+        assert([live.symbol isEqual:@"circle.fill"] && !live.bordered && live.isFlipped);
+        NSEvent *event = [NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:NSZeroPoint
+            modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 trackingNumber:1 userData:NULL];
+        [live mouseEntered:event];
+        assert(live.hovered && !live.selected);
+        [live mouseExited:event];
+        assert(!live.hovered);
+        [live updateTrackingAreas];
+        NSUInteger count = live.trackingAreas.count;
+        [live updateTrackingAreas];
+        assert(count && count == live.trackingAreas.count && !blood_last_trap_code());
         for (NSNumber *minutes in @[@5, @15, @1]) {
             NSString *label = [NSString stringWithFormat:@"Show up to %@ min", minutes];
             PUButton *range = button(view, label);
@@ -1021,6 +1032,8 @@ static void captureWorkload(PUDashboard *view) {
 }
 
 static void testMetricLabels(void) {
+    _Static_assert(NSTextAlignmentLeft == 0 && NSTextAlignmentCenter == 1 && NSTextAlignmentRight == 2,
+                   "Check the arm64 paragraph alignment constants");
     assert([PUValue(PUCPU, -1) isEqual:@"—"] && [PUValue(PUCPU, .49) isEqual:@"<1%"]);
     assert([PUValue(PUMemory, 1024) isEqual:@"<1 MiB"]);
     assert([PUValue(PUMemory, 1073741824.) isEqual:@"1.0 GiB"]);

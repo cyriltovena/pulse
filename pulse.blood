@@ -123,15 +123,20 @@ pub fn plot(history: [Sample], metric: u32, since: f64, until: f64, mut points: 
     for sample in history {
         if sample.time < since { continue }
         if sample.time > until { break }
-        let v = metric_value(sample, metric)
-        points[result.count] = ChartPoint { time: sample.time, value: v }
-        result.count += 1
-        if v < 0.0 { continue }
-        if result.low < 0.0 || v < result.low { result.low = v }
-        if v > result.high { result.high = v }
+        plot_sample(sample, metric, mut result, mut points)
     }
     result
 }
+
+priv fn plot_sample(sample: Sample, metric: u32, mut result: Plot, mut points: [ChartPoint]) {
+    let v = metric_value(sample, metric)
+    points[result.count] = ChartPoint { time: sample.time, value: v }
+    result.count += 1
+    if v < 0.0 { return }
+    if result.low < 0.0 || v < result.low { result.low = v }
+    if v > result.high { result.high = v }
+}
+
 
 // In a dense view, several seconds can occupy one display point. Resolve
 // those ties by height, preserving the nearest timestamp on flat sections.
