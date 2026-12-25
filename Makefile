@@ -3,6 +3,7 @@ ICON_BLOOD = $(if $(findstring /,$(BLOOD)),$(abspath $(BLOOD)),$(BLOOD))
 export MACOSX_DEPLOYMENT_TARGET = 15.0
 APP = build/Pulse.app/Contents
 BIN = $(APP)/MacOS/Pulse
+BLOOD_FLAGS = --release --lto full
 BLOOD_SOURCES = $(wildcard *.blood) package.lock
 TEST_HEADERS = $(wildcard tests/*.h) build/pulse.h
 NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
@@ -15,7 +16,7 @@ all: $(BIN)
 # The test harness calls the same Blood classes through the native ABI.
 build/lib%.dylib build/%.h: %.blood $(BLOOD_SOURCES) Makefile
 	mkdir -p build
-	$(BLOOD) build $* --release --emit cdylib --emit-header build/$*.h -o build/lib$*.dylib
+	$(BLOOD) build $* $(BLOOD_FLAGS) --emit cdylib --emit-header build/$*.h -o build/lib$*.dylib
 	@# Blood preserves timestamps when its output bytes match the cache.
 	touch -c build/lib$*.dylib build/$*.h
 
@@ -31,7 +32,7 @@ $(BIN): Makefile $(BLOOD_SOURCES) Info.plist LICENSE $(NOTICES) build/Pulse.icns
 	cp build/Pulse.icns build/Pulse-heart.png build/Pulse-liquid.png $(APP)/Resources/
 	cp LICENSE $(APP)/Resources/Licenses/
 	cp $(NOTICES) $(APP)/Resources/Licenses/blood/
-	$(BLOOD) build pulse.main --release -o $@
+	$(BLOOD) build pulse.main $(BLOOD_FLAGS) -o $@
 	codesign --force --sign - build/Pulse.app
 	codesign --verify --strict build/Pulse.app
 
