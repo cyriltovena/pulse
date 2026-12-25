@@ -10,12 +10,40 @@ priv fn update_config(current: str) -> transfusion.Config {
     }
 }
 
+// Keep simple HTTPS link labels as plain text. Never follow links from the notes.
+priv fn note_labels(notes: str) -> str {
+    let result = ""
+    let start: u64 = 0
+    let scan: u64 = 0
+    while (try notes.find_from("[", scan)).ok() is .Some(open) {
+        let .Some(end) = (try notes.find_from("]", open + 1)).ok() else { break }
+        scan = end + 1
+        if !notes[scan..].starts_with("(https://") { continue }
+        let .Some(close) = (try notes.find_from(")", scan + 1)).ok() else { break }
+        let label = notes[open + 1..end]
+        let target = notes[scan + 1..close]
+        scan = close + 1
+        if label.is_empty() || label.contains("[") || label.contains("\n") ||
+           target.contains("(") || target.contains(" ") || target.contains("\n") { continue }
+        result.push(notes[start..open])
+        result.push(label)
+        start = scan
+    }
+    result.push(notes[start..])
+    result
+}
+
 // Release posts include separate install recipes. Keep those on GitHub.
 priv fn changelog(body: str) -> str {
-    let end = (try body.find("\n## Homebrew")).ok() ?? body.len()
-    let notes = body[0..end].clone().trim()
+    let text = body.replace("\r\n", "\n")
+    let end = text.len()
+    for marker in ["\n## Homebrew", "\nQuit Pulse before you upgrade."] {
+        if (try text.find(marker)).ok() is .Some(at) { end = std.num.min(end, at) }
+    }
+    let notes = text[0..end].clone().trim()
     if notes.is_empty() { return "No release notes were provided." }
-    notes.replace("**", "").replace("`", "")
+    let plain = notes.replace("**", "").replace("`", "").replace("\n### ", "\n")
+    if plain.contains("](https://") { note_labels(plain) } else { plain }
 }
 
 // The server supplies a delay at receipt, not a live countdown.
@@ -115,6 +143,16 @@ test "release notes omit separate Pulse installation recipes" {
     assert changelog("**A fix.**\r\n\r\n## Homebrew\r\nbrew update") == "A fix."
     assert changelog("Fixed a bug.\n\nNew data.") == "Fixed a bug.\n\nNew data."
     assert changelog("  ") == "No release notes were provided."
+}
+
+test "Pulse release notes keep platform requirements and readable link labels" {
+    let body = "Updates use [Transfusion](https://github.com/cyriltovena/transfusion).\r\n\r\n### macOS 15 or later · Apple silicon and Intel\r\n\r\nQuit Pulse before you upgrade. Run `brew update`."
+    assert changelog(body) == "Updates use Transfusion.\n\nmacOS 15 or later · Apple silicon and Intel"
+    assert changelog("[Cœur](https://example.org/a) and [CPU](https://example.org/b).") == "Cœur and CPU."
+    assert changelog("Name [PID] and https://example.org/") == "Name [PID] and https://example.org/"
+    assert changelog("Unfinished [label](https://example.org") == "Unfinished [label](https://example.org"
+    let complex = "[A](file:///a) [B](https://example.org/(b)) [C](https://example.org/c)"
+    assert changelog(complex) == "[A](file:///a) [B](https://example.org/(b)) C"
 }
 
 test "Pulse requests verification of the exact repository, bundle and Homebrew formula" {
