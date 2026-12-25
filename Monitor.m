@@ -284,29 +284,3 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
     [self setRecords:records agents:roots];
 }
 @end
-
-@implementation PUProcessList {
-    PUFrame *_frame;
-    NSData *_rows;
-}
-- (instancetype)initWithFrame:(PUFrame *)frame order:(pulse_Order)order filter:(NSString *)filter {
-    if (!(self = [super init])) return nil;
-    _frame = frame;
-    NSData *data = [frame processData];
-    NSUInteger n = data.length / sizeof(pulse_Process);
-    NSData *matches = [frame matchesForFilter:filter agentsOnly:order.scope == PUAgents];
-    NSMutableData *rows = [NSMutableData dataWithLength:n * sizeof(pulse_ProcessRow)];
-    pulse_Ranking result = pulse_rank(data.bytes, n, &order, matches.bytes, matches.length, rows.mutableBytes, n);
-    _rows = rows;
-    _count = result.count;
-    _maximum = result.maximum;
-    return self;
-}
-- (PUProcess *)processAtRow:(NSUInteger)row {
-    if (row >= _count) return nil;
-    return [_frame withParentAt:((const pulse_ProcessRow *)_rows.bytes)[row].index];
-}
-- (NSUInteger)depthAtRow:(NSUInteger)row {
-    return row < _count ? ((const pulse_ProcessRow *)_rows.bytes)[row].depth : 0;
-}
-@end

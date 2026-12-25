@@ -827,7 +827,7 @@ static void testContainerOrder(void) {
 
 static NSArray<PUProcess *> *rankedProcesses(PUFrame *frame, PUScope scope, BOOL memory, BOOL ascending) {
     pulse_Order order = {.scope = scope, .memory = memory, .ascending = ascending};
-    PUProcessList *list = [[PUProcessList alloc] initWithFrame:frame order:order filter:nil];
+    PUProcessList *list = [[NSClassFromString(@"PUProcessList") alloc] initWithFrame:frame order:order filter:nil];
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:list.count];
     for (NSUInteger i = 0; i < list.count; i++) [rows addObject:[list processAtRow:i]];
     return rows;
@@ -856,18 +856,18 @@ static void testProcessList(void) {
     }
     [frame setRecords:records agents:@{@101: @"Codex"}];
     pulse_Order order = {.scope = PUTree};
-    PUProcessList *tree = [[PUProcessList alloc] initWithFrame:frame order:order filter:@"étu"];
+    PUProcessList *tree = [[NSClassFromString(@"PUProcessList") alloc] initWithFrame:frame order:order filter:@"étu"];
     assert(tree.count == 3 && tree.maximum == 7 && [tree depthAtRow:2] == 2);
     assert(!frame.reads && ![tree processAtRow:3]);
     PUProcess *leaf = [tree processAtRow:2];
     assert(frame.reads == 2 && leaf.usage.pid == 102 && [leaf.parent.name isEqual:@"Codex"]);
     assert([tree processAtRow:0].usage.pid == 100 && [tree processAtRow:1].usage.pid == 101);
     order.scope = PUAgents;
-    PUProcessList *agents = [[PUProcessList alloc] initWithFrame:frame order:order filter:@"codex"];
+    PUProcessList *agents = [[NSClassFromString(@"PUProcessList") alloc] initWithFrame:frame order:order filter:@"codex"];
     assert(agents.count == 2 && [agents processAtRow:0].usage.pid == 102 && ![agents depthAtRow:0]);
-    assert(![[[PUProcessList alloc] initWithFrame:frame order:order filter:@"Other"] count]);
+    assert(![[[NSClassFromString(@"PUProcessList") alloc] initWithFrame:frame order:order filter:@"Other"] count]);
     order.scope = PUAll;
-    PUProcessList *pid = [[PUProcessList alloc] initWithFrame:frame order:order filter:@"03"];
+    PUProcessList *pid = [[NSClassFromString(@"PUProcessList") alloc] initWithFrame:frame order:order filter:@"03"];
     assert(pid.count == 1 && [pid processAtRow:0].usage.pid == 103 && ![pid processAtRow:0].parent);
     puts("PASS  Lazy rows, tree depth, localized names, agent labels and PID search");
 }

@@ -229,7 +229,7 @@ NSImage *PUAppIcon(NSString *bundle) {
         _owners = nil;
         _details = nil;
         pulse_Order order = {.scope = scope, .memory = memory, .ascending = ascending};
-        _processes = [[PUProcessList alloc] initWithFrame:frame order:order filter:filter];
+        _processes = [[NSClassFromString(@"PUProcessList") alloc] initWithFrame:frame order:order filter:filter];
         _maximum = _processes.maximum;
     }
     if (!animated) {
