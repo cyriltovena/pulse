@@ -23,9 +23,11 @@ priv extern service Timer {
     fn on_cancel(source: Object, callback: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_source_set_cancel_handler_f"
     fn resume(source: Object) = "dispatch_resume"
     fn cancel(source: Object) = "dispatch_source_cancel"
+    fn retain(source: Object) = "dispatch_retain"
     fn release(source: Object) = "dispatch_release"
     @objc("read") fn read(sampler: Object) -> Option<Object>
     @objc("displayFrame:") fn display(delegate: Object, frame: Object)
+    @c_symbol("pu_resume_sampler") fn resume_sampler() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("pu_tick") fn tick() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("pu_deliver") fn deliver() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("pu_cancel_sampler") fn cancel_sampler() -> std.ffi.CFn<fn(u64) -> ()>
@@ -33,7 +35,7 @@ priv extern service Timer {
 
 // The serial source owns only the sampler. It releases that reference
 // after the final callback returns, including when a read is in flight.
-priv fn start_sampling(sampler: Object) -> Object needs { Runtime, Timer } {
+priv fn start_sampling(sampler: Object) -> Object needs { Runtime, Queue, Timer } {
     let queue = Timer.serial(c"dev.cyriltovena.pulse.sampler", Timer.utility(0, 17, 0))
     defer Timer.release(queue)
     let timer = Timer.source(Timer.type(), 0, 0, queue)
@@ -41,8 +43,21 @@ priv fn start_sampling(sampler: Object) -> Object needs { Runtime, Timer } {
     Timer.event(timer, Timer.tick())
     Timer.on_cancel(timer, Timer.cancel_sampler())
     Timer.schedule(timer, 0, 1000000000, 65000000)
-    Timer.resume(timer)
+    // The first read starts a terminal for nettop. Let AppKit finish its
+    // launch notification and release the loader lock before that fork.
+    // The queued resume owns a reference even if cancellation wins.
+    Timer.retain(timer)
+    Queue.submit(main_queue(), timer.raw, Timer.resume_sampler())
     timer
+}
+
+@c_fn("pu_resume_sampler")
+priv fn resume_sampler(context: u64) {
+    provide { Timer } {
+        let source = Object { raw: context }
+        Timer.resume(source)
+        Timer.release(source)
+    }
 }
 
 @c_fn("pu_tick")

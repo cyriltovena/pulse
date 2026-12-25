@@ -202,7 +202,8 @@ Package {
             "dispatch_release", "displayFrame:", "pu_tick", "pu_deliver", "pu_cancel_sampler",
             "objectForInfoDictionaryKey:", "NSThread", "sleepForTimeInterval:", "setActivationPolicy:",
             "run", "puts",
-            "pu_gpu_name", "pu_release_usage"
+            "pu_gpu_name", "pu_release_usage",
+            "dispatch_retain", "pu_resume_sampler"
         ]
         macos: Link {
             frameworks: ["AppKit", "IOKit", "QuartzCore", "ServiceManagement"]

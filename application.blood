@@ -149,7 +149,7 @@ priv fn defaults() -> Object needs { Launcher } { Launcher.preferences(Launcher.
 @c_fn("pu_launch")
 priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
     provide { Runtime, AppKit, Application, Launcher, Paint, Buttons, Heart, Status, Path, Chart, Menu, Table, Control,
-              Timer, Panel, std.Unsafe } {
+              Timer, Queue, Panel, std.Unsafe } {
         let timeline = Runtime.new(Runtime.named(c"PUTimeline"))
         defer Runtime.release(timeline)
         keep(this, c"timeline", .Some(timeline))
