@@ -63,7 +63,14 @@ Package {
             "configurationWithPaletteColors:", "configurationByApplyingConfiguration:",
             "imageWithSymbolConfiguration:", "CGImageForProposedRect:context:hints:", "size",
             "drawInRect:fromRect:operation:fraction:respectFlipped:hints:", "pulse_font", "pulse_digits",
-            "pulse_text", "pulse_symbol", "pulse_round"
+            "pulse_text", "pulse_symbol", "pulse_round",
+            "bezierPath", "bezierPathWithOvalInRect:", "setLineCapStyle:", "setLineJoinStyle:",
+            "elementCount", "isEmpty", "removeAllPoints", "moveToPoint:", "lineToPoint:",
+            "curveToPoint:controlPoint1:controlPoint2:", "closePath", "addClip", "NSGraphicsContext",
+            "saveGraphicsState", "restoreGraphicsState", "NSRectClip", "NSRectFill", "NSGradient",
+            "initWithColors:", "initWithStartingColor:endingColor:", "drawInRect:angle:",
+            "drawInBezierPath:angle:", "initWithContentsOfURL:", "fmod", "pulse_dot",
+            "pulse_stroke", "pulse_trace", "pulse_scale"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

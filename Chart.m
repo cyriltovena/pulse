@@ -10,43 +10,16 @@ static CGFloat yFor(double value, double low, double high, NSRect r) {
 }
 
 static void dot(NSPoint p, CGFloat radius, NSColor *color) {
-    [color setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x - radius, p.y - radius,
-                                                       2 * radius, 2 * radius)] fill];
+    pulse_dot((pulse_Point){p.x, p.y}, radius, PURef(color));
 }
 
 static void stroke(NSBezierPath *path, CGFloat width, NSColor *color) {
-    [color setStroke];
-    path.lineWidth = width;
-    path.lineCapStyle = NSLineCapStyleRound;
-    path.lineJoinStyle = NSLineJoinStyleRound;
-    [path stroke];
+    pulse_stroke(PURef(path), width, PURef(color));
 }
 
-static void liquidFill(NSRect rect, double start, double period) {
-    static NSImage *liquid;
-    if (!liquid) {
-        NSURL *url = [NSBundle.mainBundle URLForResource:@"Pulse-liquid" withExtension:@"png"];
-        if (url) liquid = [[NSImage alloc] initWithContentsOfURL:url];
-    }
-    if (!liquid) { [PUColor(0xa50720) setFill]; NSRectFill(rect); return; }
-    // Anchor the material to the time axis. A held wave and its reflections
-    // are completely still. Live movement comes from the same layer as the trace.
-    // The visible span grows during startup. Use the fixed range as the
-    // repeat period so that the texture does not jump as the scale changes.
-    CGFloat shift = fmod(start, period) / period * rect.size.width;
-    for (NSInteger i = 0; i <= 1; i++) {
-        NSRect tile = NSOffsetRect(rect, round(i * rect.size.width - shift), 0);
-        [liquid drawInRect:tile fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
-                  fraction:1 respectFlipped:YES hints:nil];
-    }
-}
-
-typedef struct {
-    double start, end, range;
-    pulse_Plot bounds;
-    pulse_ChartPoint points[PUHistoryCapacity];
-} PUPlot;
+typedef pulse_Projection PUPlot;
+typedef pulse_Scale PUScale;
+_Static_assert(sizeof(((PUPlot *)0)->points) == PUHistoryCapacity * sizeof(pulse_ChartPoint), "Chart capacity");
 
 static void project(PUPlot *plot, PUTimeline *timeline, PUMetric metric) {
     PUHistory *h = timeline.history;
@@ -56,142 +29,9 @@ static void project(PUPlot *plot, PUTimeline *timeline, PUMetric metric) {
     plot->bounds = pulse_plot(h.samples, h.count, metric, plot->start, plot->end, plot->points, PUHistoryCapacity);
 }
 
-// End each fill at a missing reading. Cubic handles stay between the two
-// observed values, so the curve never invents a peak or dips below zero.
 static NSBezierPath *trace(const PUPlot *plot, PUMetric metric, NSRect rect,
                            double low, double high, NSColor *color, BOOL large) {
-    double start = plot->start, end = plot->end;
-    NSBezierPath *line = [NSBezierPath bezierPath];
-    NSBezierPath *area = [NSBezierPath bezierPath];
-    NSBezierPath *glints = large && metric == PUCPU ? [NSBezierPath bezierPath] : nil;
-    NSPoint last = NSZeroPoint;
-    double previous = 0;
-    BOOL connected = NO;
-    BOOL dense = rect.size.width / (end - start) < (large ? 3 : 1.25);
-    NSBezierPath *recent = glints && !dense ? [NSBezierPath bezierPath] : nil;
-    // At 15 minutes several points fall within the stroke width. Stroking
-    // hundreds of overlapping cubic joins can stall Core Graphics. Draw a
-    // thin polyline in short runs, retaining every measurement and gap.
-    NSMutableArray<NSBezierPath *> *runs = [NSMutableArray arrayWithObject:line];
-    const pulse_ChartPoint *samples = plot->points;
-    for (NSUInteger i = 0; i < plot->bounds.count; i++) {
-        const pulse_ChartPoint *s = &samples[i];
-        double v = s->value;
-        if (connected && (v < 0 || s->time - previous > PUGapSeconds)) {
-            [area lineToPoint:NSMakePoint(last.x, NSMaxY(rect))];
-            [area closePath];
-            [recent removeAllPoints];
-            connected = NO;
-        }
-        if (v < 0) continue;
-        NSPoint p = NSMakePoint(xFor(s->time, start, end, rect), yFor(v, low, high, rect));
-        if (dense && line.elementCount >= 16) {
-            line = [NSBezierPath bezierPath];
-            [runs addObject:line];
-            if (connected) [line moveToPoint:last];
-        }
-        if (connected && dense) {
-            [line lineToPoint:p];
-            [area lineToPoint:p];
-        } else if (connected) {
-            CGFloat reach = (p.x - last.x) * .34;
-            NSPoint a = NSMakePoint(last.x + reach, last.y);
-            NSPoint b = NSMakePoint(p.x - reach, p.y);
-            [line curveToPoint:p controlPoint1:a controlPoint2:b];
-            [area curveToPoint:p controlPoint1:a controlPoint2:b];
-            if (recent && last.x >= NSMaxX(rect) - 72) {
-                if (recent.isEmpty) [recent moveToPoint:last];
-                [recent curveToPoint:p controlPoint1:a controlPoint2:b];
-            }
-            if (glints && p.y < last.y - 2) {
-                // Reflected strip light on the upper part of a rising slope.
-                for (int j = 0; j <= 5; j++) {
-                    CGFloat t = .59 + .066*j, u = 1-t;
-                    NSPoint spot = NSMakePoint(u*u*u*last.x + 3*u*u*t*a.x + 3*u*t*t*b.x + t*t*t*p.x,
-                                               last.y + (p.y-last.y)*t*t*(3-2*t));
-                    if (!j) [glints moveToPoint:spot]; else [glints lineToPoint:spot];
-                }
-            }
-        } else {
-            [line moveToPoint:p];
-            [line lineToPoint:p];
-            [area moveToPoint:NSMakePoint(p.x, NSMaxY(rect))];
-            [area lineToPoint:p];
-        }
-        connected = YES;
-        last = p;
-        previous = s->time;
-    }
-    if (connected) {
-        [area lineToPoint:NSMakePoint(last.x, NSMaxY(rect))];
-        [area closePath];
-    }
-    if (line.isEmpty) return nil;
-    [NSGraphicsContext saveGraphicsState];
-    NSRectClip(NSInsetRect(rect, 0, -3));
-    if (large) {
-        [NSGraphicsContext saveGraphicsState];
-        [area addClip];
-        if (metric == PUCPU) {
-            liquidFill(rect, start, plot->range);
-            if (!dense) {
-                // Shade into the liquid and keep the ridge on the measured edge.
-                stroke(line, 22, [PUColor(0xee0029) colorWithAlphaComponent:.15]);
-                stroke(line, 12, [PUColor(0xfc002a) colorWithAlphaComponent:.24]);
-                stroke(line, 7, [PUColor(0xff4861) colorWithAlphaComponent:.44]);
-                stroke(line, 4, [PUColor(0xff95a0) colorWithAlphaComponent:.44]);
-            }
-        } else {
-            NSGradient *fill = [[NSGradient alloc] initWithColors:@[
-                [color colorWithAlphaComponent:.74], [color colorWithAlphaComponent:.34],
-                [color colorWithAlphaComponent:.035]]];
-            [fill drawInRect:rect angle:90];
-        }
-        // One fine rule per observation while there is space between samples.
-        if (rect.size.width / (end - start) >= 4) {
-            NSBezierPath *ticks = [NSBezierPath bezierPath];
-            for (NSUInteger i = 0; i < plot->bounds.count; i++) {
-                CGFloat x = xFor(samples[i].time, start, end, rect);
-                [ticks moveToPoint:NSMakePoint(x, NSMinY(rect))];
-                [ticks lineToPoint:NSMakePoint(x, NSMaxY(rect))];
-            }
-            stroke(ticks, .65, [color colorWithAlphaComponent:metric == PUCPU ? .10 : .19]);
-        }
-        [NSGraphicsContext restoreGraphicsState];
-        if (!dense) {
-            NSColor *light = metric == PUCPU ? PUColor(0xff002a) : color;
-            stroke(line, 14, [light colorWithAlphaComponent:.045]);
-            stroke(line, 8, [light colorWithAlphaComponent:.09]);
-            stroke(line, 5, [light colorWithAlphaComponent:.25]);
-        }
-    }
-    CGFloat width = large ? (dense ? 1.45 : 2.25) : (dense ? 1.15 : 1.45);
-    for (NSBezierPath *run in runs) stroke(run, width, color);
-    if (large && !dense) {
-        stroke(line, .85, [NSColor.whiteColor colorWithAlphaComponent:.37]);
-        if (glints && !glints.isEmpty) stroke(glints, 1.65, [PUColor(0xffebe4) colorWithAlphaComponent:.8]);
-    }
-    [NSGraphicsContext restoreGraphicsState];
-    return recent;
-}
-
-typedef struct {
-    double low, high;
-} PUScale;
-
-static PUScale axisScale(PUMetric metric, pulse_Plot scale) {
-    double max = scale.high;
-    if (metric == PUMemory) {
-        const double gib = 1073741824.;
-        if (scale.low < 0) return (PUScale){0, NSProcessInfo.processInfo.physicalMemory};
-        double low = MAX(0, floor(scale.low / gib - .2) * gib);
-        return (PUScale){low, MAX(low + 2 * gib, ceil(max / gib + .2) * gib)};
-    }
-    if (metric == PUNetwork) {
-        double base = pow(10, floor(log10(MAX(100, max))));
-        return (PUScale){0, ceil(MAX(100, max) / base) * base};
-    }
-    return (PUScale){0, MIN(100, MAX(10, ceil(max / 10) * 10))};
+    return (__bridge NSBezierPath *)pulse_trace(plot, metric, PURect(rect), (PUScale){low,high}, PURef(color), large);
 }
 
 @implementation PUMetricButton
@@ -277,7 +117,8 @@ static PUScale axisScale(PUMetric metric, pulse_Plot scale) {
 }
 - (void)updatePlot {
     project(&_plot, _timeline, _timeline.metric);
-    _scale = axisScale(_timeline.metric, _plot.bounds);
+    _scale = pulse_scale(_timeline.metric, _plot.bounds,
+                         _timeline.metric == PUMemory && _plot.bounds.low < 0 ? NSProcessInfo.processInfo.physicalMemory : 0);
     self.needsDisplay = YES;
 }
 - (BOOL)isFlipped { return YES; }

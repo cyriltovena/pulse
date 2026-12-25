@@ -1,0 +1,249 @@
+namespace pulse
+
+priv const GAP_SECONDS: f64 = 1.5
+
+@repr(C)
+pub struct Projection {
+    pub start: f64
+    pub end: f64
+    pub range: f64
+    pub bounds: Plot
+    pub points: [ChartPoint; 902]
+}
+
+@repr(C) @derive(Copy)
+pub struct Scale { pub low: f64, pub high: f64 }
+
+priv extern service Path {
+    @objc("bezierPath") fn path(cls: Object) -> Object
+    @objc("bezierPathWithOvalInRect:") fn oval(cls: Object, move box: Rect) -> Object
+    @objc("setLineCapStyle:") fn cap(path: Object, style: i64)
+    @objc("setLineJoinStyle:") fn join(path: Object, style: i64)
+    @objc("elementCount") fn count(path: Object) -> i64
+    @objc("isEmpty") fn empty(path: Object) -> bool
+    @objc("removeAllPoints") fn clear(path: Object)
+    @objc("moveToPoint:") fn start(path: Object, move pt: Point)
+    @objc("lineToPoint:") fn line(path: Object, move pt: Point)
+    @objc("curveToPoint:controlPoint1:controlPoint2:") fn curve(path: Object, move pt: Point, move a: Point, move b: Point)
+    @objc("closePath") fn close(path: Object)
+    @objc("addClip") fn clip(path: Object)
+    @objc_class("NSGraphicsContext") fn contexts() -> Object
+    @objc("saveGraphicsState") fn save(cls: Object)
+    @objc("restoreGraphicsState") fn restore(cls: Object)
+    fn clip_rect(move box: Rect) = "NSRectClip"
+    fn fill_rect(move box: Rect) = "NSRectFill"
+    @objc_class("NSGradient") fn gradients() -> Object
+    @objc("initWithColors:") fn gradient(obj: Object, colors: Object) -> Object
+    @objc("initWithStartingColor:endingColor:") fn blend(obj: Object, a: Object, b: Object) -> Object
+    @objc("drawInRect:angle:") fn draw_rect(gradient: Object, move box: Rect, angle: f64)
+    @objc("drawInBezierPath:angle:") fn draw_path(gradient: Object, path: Object, angle: f64)
+    @objc("initWithContentsOfURL:") fn image(obj: Object, url: Object) -> Option<Object>
+    fn remainder(x: f64, y: f64) -> f64 = "fmod"
+}
+
+priv fn pt(x: f64, y: f64) -> Point { Point { x, y } }
+priv fn x_for(time: f64, start: f64, end: f64, box: Rect) -> f64 {
+    box.x + box.width * (time - start) / (end - start)
+}
+
+priv fn y_for(level: f64, scale: Scale, box: Rect) -> f64 {
+    box.y + box.height - box.height * (level - scale.low) / (scale.high - scale.low)
+}
+
+priv fn path() -> Object needs { Paint, Path } { Path.path(Paint.paths()) }
+priv fn white() -> Object needs { Control } { Control.white(Control.colors()) }
+
+@export("pulse_dot")
+pub fn dot(move center: Point, radius: f64, move ink: Object) needs { Path, Paint } {
+    Paint.set_fill(ink)
+    Paint.fill(Path.oval(Paint.paths(), rect(center.x - radius, center.y - radius, 2.0 * radius, 2.0 * radius)))
+}
+
+@export("pulse_stroke")
+pub fn stroke(move line: Object, width: f64, move ink: Object) needs { Path, Paint } {
+    Paint.set_stroke(ink)
+    Paint.width(line, width)
+    Path.cap(line, 1)
+    Path.join(line, 1)
+    Paint.stroke(line)
+}
+
+priv fn liquid_image() -> Option<Object> needs { Runtime, Heart, AppKit, Path } {
+    let bundle = Heart.bundle(Heart.bundles())
+    if get(bundle, c"puLiquid") is .Some(image) { return .Some(image) }
+    let url = Heart.resource(bundle, text(c"Pulse-liquid"), text(c"png")) ?? return .None
+    let image = Path.image(Runtime.alloc(Heart.images()), url) ?? return .None
+    keep(bundle, c"puLiquid", .Some(image))
+    Runtime.release(image)
+    .Some(image)
+}
+
+// Anchor the texture to the time axis. The visible span grows at startup,
+// so the repeat period must use the fixed time range instead.
+priv fn liquid(box: Rect, start: f64, period: f64) needs { Runtime, Heart, AppKit, Control, Paint, Path } {
+    let .Some(image) = liquid_image() else {
+        Paint.set_fill(color(0xa50720))
+        Path.fill_rect(box)
+        return
+    }
+    let shift = Path.remainder(start, period) / period * box.width
+    for i in 0..2 {
+        let x = box.x + (i.to_f64() * box.width - shift).round()
+        draw_image(image, rect(x, box.y, box.width, box.height))
+    }
+}
+
+priv fn shade(graph: Projection, box: Rect, area: Object, line: Object, ink: Object, cpu: bool, dense: bool)
+        needs { AppKit, Runtime, Collections, Heart, Paint, Path, Control } {
+    Path.save(Path.contexts())
+    defer Path.restore(Path.contexts())
+    Path.clip(area)
+    if cpu {
+        liquid(box, graph.start, graph.range)
+        if !dense {
+            stroke(line, 22.0, Paint.alpha(color(0xee0029), 0.15))
+            stroke(line, 12.0, Paint.alpha(color(0xfc002a), 0.24))
+            stroke(line, 7.0, Paint.alpha(color(0xff4861), 0.44))
+            stroke(line, 4.0, Paint.alpha(color(0xff95a0), 0.44))
+        }
+    } else {
+        let colors = objects([Paint.alpha(ink, 0.74), Paint.alpha(ink, 0.34), Paint.alpha(ink, 0.035)])
+        let fill = Path.gradient(Runtime.alloc(Path.gradients()), colors)
+        Path.draw_rect(fill, box, 90.0)
+        Runtime.release(fill)
+    }
+    if box.width / (graph.end - graph.start) >= 4.0 {
+        let ticks = path()
+        for i in 0..graph.bounds.count {
+            let x = x_for(graph.points[i].time, graph.start, graph.end, box)
+            Path.start(ticks, pt(x, box.y))
+            Path.line(ticks, pt(x, box.y + box.height))
+        }
+        stroke(ticks, 0.65, Paint.alpha(ink, if cpu { 0.10 } else { 0.19 }))
+    }
+}
+
+priv fn glint(glints: Object, last: Point, a: Point, b: Point, p: Point) needs { Path } {
+    for j in 0..6 {
+        let t = 0.59 + 0.066 * j.to_f64()
+        let u = 1.0 - t
+        let spot = pt(u*u*u*last.x + 3.0*u*u*t*a.x + 3.0*u*t*t*b.x + t*t*t*p.x,
+                      last.y + (p.y-last.y)*t*t*(3.0-2.0*t))
+        if j == 0 { Path.start(glints, spot) } else { Path.line(glints, spot) }
+    }
+}
+
+// End each fill at a missing sample. The cubic handles stay between
+// measured values, so the curve never invents a peak or dips below zero.
+@export("pulse_trace")
+pub fn trace(graph: Projection, metric: u32, move box: Rect, move scale: Scale, move ink: Object, large: bool)
+        -> Option<Object> needs { AppKit, Runtime, Collections, NS, Heart, Paint, Path, Control } {
+    let cpu = metric == CPU_KEY
+    let dense = box.width / (graph.end - graph.start) < (if large { 3.0 } else { 1.25 })
+    let line = path()
+    let area = path()
+    let runs = array()
+    NS.add(runs, line)
+    let glints: Option<Object> = if large && cpu { .Some(path()) } else { .None }
+    let recent: Option<Object> = if large && cpu && !dense { .Some(path()) } else { .None }
+    let last = pt(0.0, 0.0)
+    let previous = 0.0
+    let connected = false
+    for i in 0..graph.bounds.count {
+        let sample = graph.points[i]
+        if connected && (sample.value < 0.0 || sample.time - previous > GAP_SECONDS) {
+            Path.line(area, pt(last.x, box.y + box.height))
+            Path.close(area)
+            if recent is .Some(edge) { Path.clear(edge) }
+            connected = false
+        }
+        if sample.value < 0.0 { continue }
+        let p = pt(x_for(sample.time, graph.start, graph.end, box), y_for(sample.value, scale, box))
+        // Cut dense polylines into short runs. This avoids hundreds of
+        // overlapping joins at 15 minutes while keeping every observation.
+        if dense && Path.count(line) >= 16 {
+            line = path()
+            NS.add(runs, line)
+            if connected { Path.start(line, last) }
+        }
+        if connected && dense {
+            Path.line(line, p)
+            Path.line(area, p)
+        } else if connected {
+            let reach = (p.x - last.x) * 0.34
+            let a = pt(last.x + reach, last.y)
+            let b = pt(p.x - reach, p.y)
+            Path.curve(line, p, a, b)
+            Path.curve(area, p, a, b)
+            if recent is .Some(edge) && last.x >= box.x + box.width - 72.0 {
+                if Path.empty(edge) { Path.start(edge, last) }
+                Path.curve(edge, p, a, b)
+            }
+            if glints is .Some(light) && p.y < last.y - 2.0 { glint(light, last, a, b, p) }
+        } else {
+            Path.start(line, p)
+            Path.line(line, p)
+            Path.start(area, pt(p.x, box.y + box.height))
+            Path.line(area, p)
+        }
+        connected = true
+        last = p
+        previous = sample.time
+    }
+    if connected {
+        Path.line(area, pt(last.x, box.y + box.height))
+        Path.close(area)
+    }
+    if Path.empty(line) { return .None }
+    Path.save(Path.contexts())
+    defer Path.restore(Path.contexts())
+    Path.clip_rect(inset(box, 0.0, -3.0))
+    if large {
+        shade(graph, box, area, line, ink, cpu, dense)
+        if !dense {
+            let light = if cpu { color(0xff002a) } else { ink }
+            stroke(line, 14.0, Paint.alpha(light, 0.045))
+            stroke(line, 8.0, Paint.alpha(light, 0.09))
+            stroke(line, 5.0, Paint.alpha(light, 0.25))
+        }
+    }
+    let width = if large { if dense { 1.45 } else { 2.25 } } else if dense { 1.15 } else { 1.45 }
+    for i in 0..NS.count(runs) { stroke(NS.at(runs, i), width, ink) }
+    if large && !dense {
+        stroke(line, 0.85, Paint.alpha(white(), 0.37))
+        if glints is .Some(light) && !Path.empty(light) {
+            stroke(light, 1.65, Paint.alpha(color(0xffebe4), 0.8))
+        }
+    }
+    recent
+}
+
+@export("pulse_scale")
+pub fn axis_scale(metric: u32, move bounds: Plot, physical_memory: f64) -> Scale {
+    if metric == MEMORY_KEY {
+        let gib = 1073741824.0
+        if bounds.low < 0.0 { return Scale { low: 0.0, high: physical_memory } }
+        let low = std.num.max(0.0, (bounds.low / gib - 0.2).floor() * gib)
+        return Scale { low, high: std.num.max(low + 2.0 * gib, (bounds.high / gib + 0.2).ceil() * gib) }
+    }
+    if metric == NETWORK_KEY {
+        let peak = std.num.max(100.0, bounds.high)
+        let base = std.f64.pow(10.0, peak.log10().floor())
+        return Scale { low: 0.0, high: (peak / base).ceil() * base }
+    }
+    Scale { low: 0.0, high: std.num.clamp((bounds.high / 10.0).ceil() * 10.0, 10.0, 100.0) }
+}
+
+test "scales fit the same units across idle, dense and unavailable samples" {
+    let missing = Plot { count: 0, low: -1.0, high: 0.0 }
+    let gib = 1073741824.0
+    assert axis_scale(MEMORY_KEY, missing, 32.0 * gib).high == 32.0 * gib
+    assert axis_scale(CPU_KEY, missing, 0.0).high == 10.0
+    let band = Plot { count: 4, low: 2.4 * gib, high: 2.5 * gib }
+    let memory = axis_scale(MEMORY_KEY, band, 32.0 * gib)
+    assert memory.low == 2.0 * gib && memory.high == 4.0 * gib
+    let spike = Plot { count: 902, low: 30.0, high: 12000001.0 }
+    assert axis_scale(NETWORK_KEY, spike, 0.0).high == 20000000.0
+    assert axis_scale(GPU_KEY, spike, 0.0).high == 100.0
+    assert y_for(3.0 * gib, memory, rect(10.0, 5.0, 332.0, 100.0)) == 55.0
+}
