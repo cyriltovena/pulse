@@ -1408,14 +1408,21 @@ static void testPanel(Pulse *app, BOOL images) {
         PUPort *sample = expected.sockets.ports.firstObject;
         PUProcess *owner = [expected ownerOfPort:sample];
         NSString *query = [NSString stringWithFormat:@"%@ :%u pid:%u", PUPortType(sample), sample.number, owner.usage.pid];
-        filterRows(view, query);
-        assert(table.numberOfRows > 0);
+        // Let AppKit send the change notification through the actual field editor.
+        [search selectText:nil];
+        NSTextView *editor = (NSTextView *)search.currentEditor;
+        assert(editor.isFieldEditor && app.panel.firstResponder == editor);
+        [editor insertText:query replacementRange:editor.selectedRange];
+        assert([search.stringValue isEqual:query] && table.numberOfRows > 0 && timeline.frame == expected);
         [button(view, sample.udp ? @"TCP listeners" : @"Bound UDP ports") performClick:nil];
         assert(!table.numberOfRows && [search.stringValue isEqual:query]);
         [allPorts performClick:nil];
         assert(table.numberOfRows > 0);
         if (images) capture(view, @"filtered-ports");
-        filterRows(view, @"");
+        [search selectText:nil];
+        [search.currentEditor deleteBackward:nil];
+        assert(!search.stringValue.length && (NSUInteger)table.numberOfRows == tcpCount + udpCount);
+        assert([app.panel makeFirstResponder:view]);
     }
     for (int direction = 0; direction < 2; direction++) {
         [port performClick:nil];
