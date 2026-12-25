@@ -9,7 +9,6 @@
 #import <sys/wait.h>
 #import <unistd.h>
 #import "SDK.h"
-#import <objc/runtime.h>
 
 // Blood registers its AppKit classes at startup. Derive test doubles from
 // those same classes so they exercise the production methods and layout.
@@ -385,6 +384,24 @@ static void testProcessActions(PUStopPanel *panel) {
 static PUFrame *frame(double time, double cpu) {
     return [[NSClassFromString(@"PUFrame") alloc] initWithSample:(pulse_Sample){.time = time, .wall = 1000000 + time,
         .cpu = cpu, .memory = -1, .gpu = -1, .down = -1, .up = -1}];
+}
+
+// Simulate a sampler tick already queued on the main thread at termination.
+// The delivery callback consumes the retained frame even when it discards it.
+static void testCancellation(Pulse *app) {
+    PUHistory *history = app.dashboard.timeline.live;
+    NSUInteger count = history.count;
+    NSNotification *note = [NSNotification notificationWithName:NSApplicationWillTerminateNotification object:NSApp];
+    [app applicationWillTerminate:note];
+    [app applicationWillTerminate:note];
+    __weak PUFrame *released;
+    @autoreleasepool {
+        PUFrame *pending = frame([history frameAt:count - 1].sample.time + 1, 35);
+        released = pending;
+        pu_deliver((uintptr_t)CFBridgingRetain(pending));
+    }
+    assert(!released && history.count == count && !blood_last_trap_code());
+    puts("PASS  Repeated cancellation drops and releases pending samples");
 }
 
 static void testSnapshotLifetime(void) {
@@ -1478,6 +1495,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         BOOL images = argc > 1 && !strcmp(argv[1], "--capture");
+        testRuntimeSignatures();
         testSystemLayouts();
         testTargetIdentity();
         testProcessList();
@@ -1508,6 +1526,7 @@ int main(int argc, char **argv) {
             testPanel(app, images);
             testLogin(app);
             testDenseChart();
+            testCancellation(app);
             [NSApp terminate:nil];
         });
         [NSApp run];

@@ -1,6 +1,8 @@
 // Compare Blood's Darwin layouts with the SDK used to build the app.
 #import "pulse.h"
 #import <libproc.h>
+#import <Metal/Metal.h>
+#import <objc/runtime.h>
 #import <mach/mach.h>
 #import <stddef.h>
 
@@ -107,3 +109,62 @@ _Static_assert((NSWindowCollectionBehaviorTransient | NSWindowCollectionBehavior
 _Static_assert(SMAppServiceStatusEnabled == 1 && SMAppServiceStatusRequiresApproval == 2 &&
                SMAppServiceStatusNotFound == 3 && NSControlStateValueMixed == -1, "login service");
 _Static_assert(NSApplicationActivationPolicyAccessory == 1, "menu bar app");
+_Static_assert(MTLPixelFormatRGBA8Unorm == 70 && MTLStorageModeShared == 0 &&
+               MTLTextureUsageShaderWrite == 2 && MTLCommandBufferStatusCompleted == 4, "Metal artwork");
+_Static_assert(sizeof(MTLSize) == 24 && sizeof(MTLRegion) == 48 &&
+               NSBitmapImageFileTypePNG == 4 && kCGInterpolationHigh == 3, "Bitmap output");
+
+// Dynamic method registration bypasses Clang's override checks. Compare each
+// return type and argument separately because AppKit also encodes stack offsets.
+static void checkSignature(Class cls, Method method, const char *types) {
+    NSMethodSignature *actual = [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)];
+    NSMethodSignature *expected = [NSMethodSignature signatureWithObjCTypes:types];
+    BOOL match = actual.numberOfArguments == expected.numberOfArguments &&
+        !strcmp(actual.methodReturnType, expected.methodReturnType);
+    for (NSUInteger i = 0; match && i < actual.numberOfArguments; i++) {
+        match = !strcmp([actual getArgumentTypeAtIndex:i], [expected getArgumentTypeAtIndex:i]);
+    }
+    if (!match) fprintf(stderr, "%s %s: %s vs %s\n", class_getName(cls), sel_getName(method_getName(method)),
+                        method_getTypeEncoding(method), types);
+    assert(match);
+}
+
+static void testRuntimeSignatures(void) {
+    unsigned count, overrides = 0, delegates = 0, registered = 0, methods = 0;
+    Class *classes = objc_copyClassList(&count);
+    for (unsigned i = 0; i < count; i++) {
+        Class cls = classes[i];
+        const char *name = class_getName(cls);
+        if ((strncmp(name, "PU", 2) && strcmp(name, "Pulse")) || class_getImageName(cls)) continue;
+        registered++;
+        unsigned n, p;
+        Method *list = class_copyMethodList(cls, &n);
+        Protocol * __unsafe_unretained *protocols = class_copyProtocolList(cls, &p);
+        for (unsigned j = 0; j < n; j++) {
+            Method method = list[j];
+            SEL sel = method_getName(method);
+            unsigned args = 2; // self and _cmd
+            for (const char *s = sel_getName(sel); *s; s++) if (*s == ':') args++;
+            assert(method_getNumberOfArguments(method) == args);
+            methods++;
+            Method parent = class_getInstanceMethod(class_getSuperclass(cls), sel);
+            if (parent) {
+                checkSignature(cls, method, method_getTypeEncoding(parent));
+                overrides++;
+            }
+            for (unsigned k = 0; k < p; k++) {
+                struct objc_method_description desc = protocol_getMethodDescription(protocols[k], sel, YES, YES);
+                if (!desc.name) desc = protocol_getMethodDescription(protocols[k], sel, NO, YES);
+                if (!desc.name) continue;
+                checkSignature(cls, method, desc.types);
+                delegates++;
+            }
+        }
+        free(list);
+        free(protocols);
+    }
+    free(classes);
+    assert(overrides && delegates);
+    printf("PASS  %u native classes, %u methods, %u overrides, %u protocol signatures\n",
+           registered, methods, overrides, delegates);
+}
