@@ -58,8 +58,7 @@ priv fn dot(move center: Point, radius: f64, move ink: Object) needs { Path, Pai
     Paint.fill(Path.oval(Paint.paths(), rect(center.x - radius, center.y - radius, 2.0 * radius, 2.0 * radius)))
 }
 
-@export("pulse_stroke")
-pub fn stroke(move line: Object, width: f64, move ink: Object) needs { Path, Paint } {
+priv fn stroke(move line: Object, width: f64, move ink: Object) needs { Path, Paint } {
     Paint.set_stroke(ink)
     Paint.width(line, width)
     Path.cap(line, 1)

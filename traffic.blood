@@ -32,7 +32,6 @@ priv fn counter(line: [u8], end: u64, delimiter: u8) -> (u64, u64) {
     (value, i - 1)
 }
 
-@export("pulse_net_counter")
 pub fn net_counter(line: [u8], processes: [Process], mut out: [NetCounter]) -> bool {
     if out.is_empty() || line.is_empty() || line[line.len() - 1] != ',' { return false }
     let (sent, tx) = counter(line, line.len() - 1, ',')
@@ -64,8 +63,8 @@ pub fn traffic(previous: [NetCounter], mut now: [NetCounter], seconds: f64, mut 
         if (i > 0 && now[i - 1].pid == b.pid) ||
            (i + 1 < now.len() && now[i + 1].pid == b.pid) ||
            (j + 1 < previous.len() && previous[j + 1].pid == b.pid) { continue }
-        let down = rate(a.received, b.received, seconds)
-        let up = rate(a.sent, b.sent, seconds)
+        let down = counter_rate(a.received, b.received, seconds)
+        let up = counter_rate(a.sent, b.sent, seconds)
         if down < 0.0 || up < 0.0 { continue }
         out[count] = Traffic { down, up, start: b.start, pid: b.pid }
         count += 1

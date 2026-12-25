@@ -6,8 +6,7 @@ pub fn color(hex: u32) -> Object needs { Control } {
         ((hex >> 8) & 255).to_f64() / 255.0, (hex & 255).to_f64() / 255.0, 1.0)
 }
 
-@export("pulse_accent")
-pub fn accent(metric: u32) -> Object needs { Control } {
+priv fn accent(metric: u32) -> Object needs { Control } {
     color(match metric {
         0 => 0xff495d
         1 => 0xb099ff
@@ -70,11 +69,9 @@ priv fn inset(box: Rect, dx: f64, dy: f64) -> Rect {
     rect(box.x + dx, box.y + dy, box.width - dx * 2.0, box.height - dy * 2.0)
 }
 
-@export("pulse_font")
-pub fn font(size: f64, weight: f64) -> Object needs { Paint } { Paint.font(Paint.fonts(), size, weight) }
+priv fn font(size: f64, weight: f64) -> Object needs { Paint } { Paint.font(Paint.fonts(), size, weight) }
 
-@export("pulse_digits")
-pub fn digits(size: f64, weight: f64) -> Object needs { Paint } { Paint.digits(Paint.fonts(), size, weight) }
+priv fn digits(size: f64, weight: f64) -> Object needs { Paint } { Paint.digits(Paint.fonts(), size, weight) }
 
 priv fn paragraph(alignment: i64) -> Object needs { AppKit, Runtime, Paint } {
     let key = match alignment {
@@ -92,11 +89,6 @@ priv fn paragraph(alignment: i64) -> Object needs { AppKit, Runtime, Paint } {
     keep(cls, key, .Some(style))
     Runtime.release(style)
     style
-}
-
-@export("pulse_text")
-pub fn draw_text_bridge(move label: Object, move box: Rect, move face: Object, move ink: Object, alignment: i64) {
-    provide { AppKit, Runtime, Paint, Collections, std.Unsafe } { draw_text(label, box, face, ink, alignment) }
 }
 
 priv fn draw_text(label: Object, box: Rect, face: Object, ink: Object, alignment: i64) needs { AppKit, Runtime, Paint, Collections, std.Unsafe } {
@@ -136,11 +128,6 @@ priv fn draw_image(image: Object, box: Rect) needs { Paint } {
     Paint.image(image, box, rect(0.0, 0.0, 0.0, 0.0), SOURCE_OVER, 1.0, true, .None)
 }
 
-@export("pulse_symbol")
-pub fn draw_symbol_bridge(move name: Object, move box: Rect, move ink: Object) {
-    provide { Runtime, AppKit, NS, Heart, Paint, Collections, std.Unsafe } { draw_symbol(name, box, ink) }
-}
-
 priv fn draw_symbol(name: Object, box: Rect, ink: Object) needs { Runtime, AppKit, NS, Heart, Paint, Collections, std.Unsafe } {
     let image = symbol_image(name, box.height, ink) ?? return
     let size = Paint.size(image)
@@ -150,8 +137,7 @@ priv fn draw_symbol(name: Object, box: Rect, ink: Object) needs { Runtime, AppKi
     draw_image(image, rect(mid_x(box) - w / 2.0, mid_y(box) - h / 2.0, w, h))
 }
 
-@export("pulse_round")
-pub fn rounded(move box: Rect, radius: f64, move ink: Object) needs { Paint } {
+priv fn rounded(move box: Rect, radius: f64, move ink: Object) needs { Paint } {
     Paint.set_fill(ink)
     Paint.fill(Paint.rounded(Paint.paths(), box, radius, radius))
 }

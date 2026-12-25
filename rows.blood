@@ -80,8 +80,7 @@ priv fn binding_name(scope: u8) -> Object needs { AppKit } {
 @export("pulse_port_type")
 pub fn port_type(move port: Object) -> Object needs { AppKit, Rows } { protocol_name(Rows.udp(port)) }
 
-@export("pulse_port_scope")
-pub fn port_scope(move port: Object) -> Object needs { AppKit, Rows } { binding_name(Rows.binding(port)) }
+priv fn port_scope(move port: Object) -> Object needs { AppKit, Rows } { binding_name(Rows.binding(port)) }
 
 @derive(Copy)
 priv enum PortTerm {

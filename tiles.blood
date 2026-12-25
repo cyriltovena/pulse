@@ -35,20 +35,10 @@ priv fn project(timeline: Object, metric: u32) -> Projection needs { Time, NS, s
     let start = Time.start(timeline)
     let end = Time.end(timeline)
     let points: [ChartPoint; 902] = [ChartPoint { time: 0.0, value: 0.0 }; 902]
-    let bounds = Plot { count: 0, low: -1.0, high: 0.0 }
     let count = NS.count(history)
     assert count <= points.len()
-    if count > 0 {
-        // History owns this contiguous array. A draw is synchronous on the
-        // main thread and cannot outlive or mutate its history.
-        let samples = Time.samples(history)
-        for i in 0..count {
-            let sample = samples.read_at(i)
-            if sample.time < start { continue }
-            if sample.time > end { break }
-            plot_sample(sample, metric, mut bounds, mut points)
-        }
-    }
+    let samples = Time.samples(history)
+    let bounds = plot(count, metric, start, end, mut points, { i => samples.read_at(i) })
     Projection { start, end, range: Time.range(timeline), bounds, points }
 }
 

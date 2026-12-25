@@ -4,7 +4,7 @@ export MACOSX_DEPLOYMENT_TARGET = 15.0
 APP = build/Pulse.app/Contents
 BIN = $(APP)/MacOS/Pulse
 BLOOD_SOURCES = $(wildcard *.blood) package.lock
-HEADERS = Menu.h GPU.h Docker.h Traffic.h Monitor.h StopPanel.h ProcessView.h Rows.h Dashboard.h Style.h Chart.h Cores.h Timeline.h Ports.h ProcessTarget.h AppKitBridge.h build/pulse.h
+TEST_HEADERS = $(wildcard tests/*.h) build/pulse.h
 NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
 CLANG = xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=15.0 -Ibuild
 LIBS = build/libpulse.dylib -Wl,-rpath,@loader_path -framework AppKit -framework IOKit -framework QuartzCore -framework ServiceManagement -lcurl
@@ -35,8 +35,8 @@ $(BIN): Makefile $(BLOOD_SOURCES) Info.plist LICENSE $(NOTICES) build/Pulse.icns
 	codesign --force --sign - build/Pulse.app
 	codesign --verify --strict build/Pulse.app
 
-build/PulseTests: Makefile Tests.m tests/SDK.h tests/Engine.h $(HEADERS) build/libpulse.dylib build/Pulse-heart.png build/Pulse-liquid.png
-	$(CLANG) Tests.m $(LIBS) -o $@
+build/PulseTests: Makefile tests/Tests.m $(TEST_HEADERS) build/libpulse.dylib build/Pulse-heart.png build/Pulse-liquid.png
+	$(CLANG) tests/Tests.m $(LIBS) -o $@
 
 capture: build/PulseTests
 	build/PulseTests --capture

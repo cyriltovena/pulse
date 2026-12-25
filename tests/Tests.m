@@ -1,9 +1,4 @@
-#import "Menu.h"
-#import "Cores.h"
-#import "ProcessTarget.h"
-#import "ProcessView.h"
-#import "Rows.h"
-#import "StopPanel.h"
+#import "App.h"
 #import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <assert.h>
@@ -13,7 +8,7 @@
 #import <sys/socket.h>
 #import <sys/wait.h>
 #import <unistd.h>
-#import "tests/SDK.h"
+#import "SDK.h"
 #import <objc/runtime.h>
 
 // Blood registers its AppKit classes at startup. Derive test doubles from
@@ -30,7 +25,7 @@ static void overrideMethod(Class cls, const char *name, id block) {
     Method method = class_getInstanceMethod(class_getSuperclass(cls), sel);
     assert(method && class_addMethod(cls, sel, imp_implementationWithBlock(block), method_getTypeEncoding(method)));
 }
-#import "tests/Engine.h"
+#import "Engine.h"
 
 __attribute__((constructor))
 static void registerClasses(void) {
@@ -1223,6 +1218,8 @@ static void captureWorkload(PUDashboard *view) {
 static void testMetricLabels(void) {
     _Static_assert(NSTextAlignmentLeft == 0 && NSTextAlignmentCenter == 1 && NSTextAlignmentRight == 2,
                    "Check the arm64 paragraph alignment constants");
+    NSArray *symbols = @[@"cpu", @"memorychip", @"square.3.layers.3d", @"arrow.up.arrow.down"];
+    for (PUMetric i = PUCPU; i < PUMetricCount; i++) assert([PUSymbolName(i) isEqual:symbols[i]]);
     assert([PUValue(PUCPU, -1) isEqual:@"—"] && [PUValue(PUCPU, .49) isEqual:@"<1%"]);
     assert([PUValue(PUMemory, 1024) isEqual:@"<1 MiB"]);
     assert([PUValue(PUMemory, 1073741824.) isEqual:@"1.0 GiB"]);
@@ -1256,6 +1253,10 @@ static void testPanel(Pulse *app, BOOL images) {
     PUDashboard *view = app.dashboard;
     PUTimeline *timeline = view.timeline;
     assert(timeline.live.count >= 2 && timeline.frame.sample.cpu >= 0);
+    NSImage *trace = PUStatusTrace(timeline.live);
+    assert(NSEqualSizes(trace.size, NSMakeSize(45, 20)) && trace.representations.count == 1);
+    NSImageRep *rep = trace.representations.firstObject;
+    assert([rep copy] == rep && rep.hasAlpha);
     [app.item.button performClick:nil];
     assert(app.panel.isVisible);
     [app.panel.contentView layoutSubtreeIfNeeded];

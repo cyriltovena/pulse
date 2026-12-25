@@ -2,7 +2,6 @@ namespace pulse
 
 // One sample drives one contraction and a softer recoil. The host can
 // present these keyframes on the compositor without a timer per frame.
-@export("pulse_beat")
 pub fn beat(strength: f64, mut phases: [f64]) {
     let power = std.num.clamp(strength, 0.0, 1.0)
     if phases.is_empty() { return }
