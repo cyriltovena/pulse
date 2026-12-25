@@ -21,10 +21,10 @@ Lock {
     LockedDep {
       name: "transfusion"
       url: "https://github.com/cyriltovena/transfusion.git"
-      version: "0.1.0-alpha.7"
-      ref: "refs/tags/v0.1.0-alpha.7"
-      commit: "b301385f819b042df5316eef6b0aa083712a227e"
-      hash: "blake3:5526855a1ae4ebf0b348211575aae5108ae8bc66c5db7111c128a242dbc422cc"
+      version: "0.1.0-alpha.8"
+      ref: "refs/tags/v0.1.0-alpha.8"
+      commit: "e7af00f9d51b57bd74f87486743af24bb40fd8c4"
+      hash: "blake3:3f27f28c9a299d98c6d6379ba640421d571e6ede4190642c5ea97d87e6739b97"
       deps: ["semver"]
       allow_ffi: true
     }
