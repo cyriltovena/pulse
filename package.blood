@@ -176,7 +176,19 @@ Package {
             "URLForApplicationWithBundleIdentifier:", "path", "iconForFile:", "pulse_app_icon", "traffic",
             "ratesFor:", "timeFor:", "portsFor:", "checkedPortsFor:", "childrenOf:", "usageMatching:",
             "pu_init_inspector", "pu_set_target", "pu_back_from_process", "pu_inspect_stop",
-            "pu_refresh_inspector", "pu_paint_inspector"
+            "pu_refresh_inspector", "pu_paint_inspector",
+            "NSTableCellView", "setIdentifier:", "accessibilityLabel", "setProcess:", "pu_open_row",
+            "pu_row_cursor", "pu_paint_row",
+            "NSTableView", "NSTableColumn", "initWithIdentifier:", "setWidth:", "width", "setStyle:",
+            "setHeaderView:", "clearColor", "setIntercellSpacing:", "setRowHeight:", "rowHeight",
+            "setSelectionHighlightStyle:", "addTableColumn:", "setDelegate:", "setDataSource:",
+            "rowAtPoint:", "initWithFrame:order:filter:", "maximum", "processAtRow:", "depthAtRow:",
+            "reloadData", "numberOfRows", "noteNumberOfRowsChanged", "visibleRect", "rowsInRect:",
+            "viewAtColumn:row:makeIfNecessary:", "makeViewWithIdentifier:owner:", "pu_init_table",
+            "pu_set_filter", "pu_set_bundle", "pu_upload_order", "pu_set_upload", "pu_table_maximum",
+            "pu_table_process", "pu_request_stop", "pu_row_down", "pu_row_up", "pu_show_frame",
+            "pu_row_count", "pu_table_row",
+            "pu_stop_label", "pu_cell_label"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

@@ -90,3 +90,5 @@ _Static_assert(sizeof(time_t) == 8 && sizeof(struct pollfd) == 8 && offsetof(str
                offsetof(struct pollfd, revents) == 6 && POLLIN == 1, "nettop stream");
 _Static_assert(F_SETFD == 2 && FD_CLOEXEC == 1 && _SC_OPEN_MAX == 5 && SIGHUP == 1 &&
                EINTR == 4 && QOS_CLASS_UTILITY == 17, "nettop process management");
+
+_Static_assert(NSTableViewStylePlain == 4 && NSTableViewSelectionHighlightStyleNone == -1, "process table");

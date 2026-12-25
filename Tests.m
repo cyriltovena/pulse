@@ -691,19 +691,20 @@ static PUProcessTable *processTable(PUDashboard *view) {
     for (NSView *child in view.subviews) {
         if (![child isKindOfClass:NSScrollView.class]) continue;
         id document = [(NSScrollView *)child documentView];
-        if ([document isKindOfClass:PUProcessTable.class]) return document;
+        if ([document isKindOfClass:NSClassFromString(@"PUProcessTable")]) return document;
     }
     abort();
 }
 
-static void clickRow(PUProcessTable *table, NSInteger row) {
+static NSEvent *rowEvent(PUProcessTable *table, NSInteger row, NSEventType type) {
     NSPoint location = [table convertPoint:NSMakePoint(85, NSMidY([table rectOfRow:row])) toView:nil];
-    for (NSNumber *type in @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
-        NSEvent *event = [NSEvent mouseEventWithType:type.integerValue location:location modifierFlags:0
-            timestamp:0 windowNumber:table.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
-        if (event.type == NSEventTypeLeftMouseDown) [table mouseDown:event];
-        else [table mouseUp:event];
-    }
+    return [NSEvent mouseEventWithType:type location:location modifierFlags:0
+        timestamp:0 windowNumber:table.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
+}
+
+static void clickRow(PUProcessTable *table, NSInteger row) {
+    [table mouseDown:rowEvent(table, row, NSEventTypeLeftMouseDown)];
+    [table mouseUp:rowEvent(table, row, NSEventTypeLeftMouseUp)];
 }
 
 static NSSearchField *searchField(PUDashboard *view) {
@@ -806,7 +807,7 @@ static void testTrafficGroups(void) {
 }
 
 static void testDetailLifetime(void) {
-    PUProcessTable *table = [[PUProcessTable alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
+    PUProcessTable *table = [[NSClassFromString(@"PUProcessTable") alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
     // The first refresh can precede both the first sample and the first search.
     for (PUScope scope = PUDocker; scope < PUScopeCount; scope++) {
         [table showFrame:nil scope:scope sortBy:PUCPU ascending:NO live:YES animated:NO];
@@ -842,7 +843,7 @@ static void testContainerOrder(void) {
     }
     PUFrame *f = frame(2, 1);
     [f setDocker:[[NSClassFromString(@"PUDockerSample") alloc] initWithRows:boxes listed:3]];
-    PUProcessTable *table = [[PUProcessTable alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
+    PUProcessTable *table = [[NSClassFromString(@"PUProcessTable") alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
     for (int key = 0; key < 4; key++) {
         BOOL memory = key >= 2, ascending = key % 2;
         [table showFrame:f scope:PUDocker sortBy:memory ? PUMemory : PUCPU ascending:ascending live:YES animated:NO];
@@ -975,16 +976,63 @@ static void testCores(PUDashboard *view, PUFrame *sample, BOOL images) {
     printf("PASS  User, system and %lu core histories at the selected sample\n", sample.coreCount);
 }
 
-static PUProcessView *inspectProcess(PUDashboard *view, PUProcess *p) {
-    PUProcessTable *table = processTable(view);
-    assert(table.inspect);
-    table.inspect(p);
+@interface PUDashboard (InspectorTests)
+- (void)inspectProcess:(PUProcess *)process;
+@end
+
+static PUProcessView *visibleInspector(PUDashboard *view) {
     for (NSView *child in view.subviews) {
         if (![child isKindOfClass:NSScrollView.class] || child.hidden) continue;
         id doc = [(NSScrollView *)child documentView];
         if ([doc isKindOfClass:NSClassFromString(@"PUProcessView")]) return doc;
     }
     abort();
+}
+
+static PUProcessView *inspectProcess(PUDashboard *view, PUProcess *p) {
+    [view inspectProcess:p];
+    return visibleInspector(view);
+}
+
+static void testLiveRows(void) {
+    PUTimeline *timeline = [NSClassFromString(@"PUTimeline") new];
+    PUFrame *sample = demoFrame((pulse_Sample){.time = 10, .cpu = 88});
+    [timeline.live append:sample];
+    PUDashboard *view = [[PUDashboard alloc] initWithTimeline:timeline];
+    [view setFrameSize:[view sizeForAvailableHeight:650]];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
+        backing:NSBackingStoreBuffered defer:NO];
+    window.contentView = view;
+    [view refresh:NO];
+    [view layoutSubtreeIfNeeded];
+    PUProcessTable *table = processTable(view);
+    NSView *cell = [table viewAtColumn:0 row:0 makeIfNecessary:YES];
+    assert([cell.accessibilityLabel containsString:@"PID 4052"]);
+    assert([visibleStop(cell).accessibilityLabel isEqual:@"Stop swift-frontend (PID 4052)"]);
+    [table mouseDown:rowEvent(table, 0, NSEventTypeLeftMouseDown)];
+    [table showFrame:sample scope:PUAll sortBy:PUCPU ascending:YES live:YES animated:YES];
+    assert(cell == [table viewAtColumn:0 row:0 makeIfNecessary:NO]);
+    assert([cell.accessibilityLabel containsString:@"PID 1832"]);
+    assert([visibleStop(cell).accessibilityLabel isEqual:@"Stop TextEdit (PID 1832)"]);
+    [table mouseUp:rowEvent(table, 0, NSEventTypeLeftMouseUp)];
+    PUProcessView *detail = visibleInspector(view);
+    assert(detail.targetProcess.usage.pid == 4052);
+    [button(detail, @"Back to list") performClick:nil];
+
+    [table scrollRowToVisible:9];
+    [view layoutSubtreeIfNeeded];
+    CGFloat offset = table.visibleRect.origin.y;
+    assert(offset > 0);
+    [table showFrame:sample scope:PUAll sortBy:PUCPU ascending:YES live:YES animated:YES];
+    assert(table.visibleRect.origin.y == offset);
+    cell = [table viewAtColumn:0 row:9 makeIfNecessary:YES];
+    assert([cell.accessibilityLabel containsString:@"PID 4052"]);
+    [table mouseDown:rowEvent(table, 9, NSEventTypeLeftMouseDown)];
+    [table mouseUp:rowEvent(table, 8, NSEventTypeLeftMouseUp)];
+    assert(!detail.targetProcess);
+    assert([cell accessibilityPerformPress]);
+    assert(detail.targetProcess.usage.pid == 4052);
+    puts("PASS  Live row reuse, scroll position, pressed identity, drag cancellation and accessibility");
 }
 
 static void testGPU(PUDashboard *view, PUFrame *frame, BOOL images) {
@@ -1387,6 +1435,7 @@ int main(int argc, char **argv) {
         testContainerOrder();
         testControls();
         testTrafficGroups();
+        testLiveRows();
         testScaleTransition();
         PUTestPulse *app = [PUTestPulse new];
         app.loginService = [PULoginStub new];

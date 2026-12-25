@@ -31,6 +31,7 @@ priv extern service Buttons {
     @c_symbol("pu_hover") fn hover() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
     @c_symbol("pu_cursor") fn cursor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
     @c_symbol("pu_paint_button") fn paint_button() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+    @c_symbol("pu_stop_label") fn stop_label() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
     @c_symbol("pu_set_process") fn set_process() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
     @c_symbol("pu_press") fn press() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
 }
@@ -60,6 +61,7 @@ priv fn register_buttons() needs { Runtime, AppKit, Buttons, Tiles } {
 
 priv fn register_stop_button(parent: Object) needs { Runtime, AppKit, Buttons } {
     let cls = Runtime.subclass(parent, c"PUStopButton", 0)
+    method(cls, c"accessibilityLabel", Buttons.stop_label().raw(), c"@@:")
     method(cls, c"process", Runtime.property().raw(), c"@@:")
     method(cls, c"setProcess:", Buttons.set_process().raw(), c"v@:@")
     method(cls, c"pressed", Runtime.property().raw(), c"@@:")
@@ -181,6 +183,14 @@ pub fn paint_button(this: Object, cmd: Selector, move dirty: Rect) {
             box.width -= 26.0
         }
         if titled { draw_text(title, box, Buttons.face(this), ink, CENTER) }
+    }
+}
+
+@c_fn("pu_stop_label")
+priv fn stop_button_label(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, AppKit, Rows, NS, Collections } {
+        let process = get(this, c"process") ?? return .None
+        .Some(stop_label(Rows.name(process), Rows.usage(process).pid))
     }
 }
 

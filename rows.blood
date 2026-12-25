@@ -21,6 +21,7 @@ priv extern service Rows {
     @objc("pid") fn pid(usage: Object) -> u32
     @objc("start") fn start(usage: Object) -> u64
     @objc("docker") fn docker(frame: Object) -> Option<Object>
+    @objc("rows") fn rates(sample: Object) -> std.ffi.Ptr<Traffic>
     @objc("rows") fn boxes(sample: Object) -> Object
     @objc("cpu") fn cpu(box: Object) -> f64
     @objc("memory") fn memory(box: Object) -> f64
@@ -46,7 +47,7 @@ pub struct DetailList {
 }
 
 priv fn detail(owner: Option<Object>, item: Option<Object>, level: f64, pid: u32) -> DetailRow {
-    // The exported C struct has nullable, borrowed id fields.
+    // An unavailable owner or item has a zero handle.
     DetailRow { owner: owner ?? Object { raw: 0 }, item: item ?? Object { raw: 0 },
                 level, pid, down: 0.0, up: 0.0, tasks: 0 }
 }
@@ -176,11 +177,16 @@ priv fn container_rows(frame: Object, query: Object, memory: bool, mut out: Vec<
 
 // Use the bundle ID only. Two executables can share a name and belong to
 // unrelated apps. A match on a single helper includes the entire app total.
-priv fn transfer_rows(frame: Object, rates: [Traffic], apps: bool, bundle: Option<Object>, query: Object,
-                      upload: bool, mut out: Vec<DetailRow>) needs { AppKit, NS, Rows } {
+priv fn transfer_rows(frame: Object, apps: bool, bundle: Option<Object>, query: Object,
+                      upload: bool, mut out: Vec<DetailRow>) needs { AppKit, NS, Rows, Inspector, std.Unsafe } {
+    let sample = Inspector.traffic(frame) ?? return
+    let count = NS.count(sample)
+    if count == 0 { return }
+    let rates = Rows.rates(sample)
     let groups: Option<Object> = if apps { .Some(dictionary()) } else { .None }
     let visible = Vec.new<bool>()
-    for rate in rates {
+    for pos in 0..count {
+        let rate = rates.read_at(pos)
         let .Some(owner) = Rows.process(frame, process_key(rate.pid, rate.start)) else { continue }
         let key = Rows.bundle(owner)
         if bundle is .Some(selected) {
@@ -220,16 +226,15 @@ priv fn detail_compare(x: f64, y: f64, ascending: bool) -> Ordering {
     if (x < y) == ascending { .Less } else { .Greater }
 }
 
-@export("pulse_details")
-pub fn details(source: Option<Object>, scope: i64, order: ListOrder, upload: bool, filter: Option<Object>,
-               selected: Option<Object>, rates: [Traffic]) -> DetailList needs { NS, AppKit, Rows } {
+priv fn details(source: Option<Object>, scope: i64, order: ListOrder, upload: bool, filter: Option<Object>,
+               selected: Option<Object>) -> DetailList needs { NS, AppKit, Rows, Inspector, std.Unsafe } {
     let query = filter ?? text(c"")
     let rows = Vec.new<DetailRow>()
     let owners = array()
     if source is .Some(frame) {
         NS.add(owners, frame)
         match group(scope) {
-            .Traffic => transfer_rows(frame, rates, scope == TRAFFIC_APPS, selected, query, upload, mut rows)
+            .Traffic => transfer_rows(frame, scope == TRAFFIC_APPS, selected, query, upload, mut rows)
             .Graphics => gpu_rows(frame, scope, query, order.metric == CPU_KEY, mut rows)
             .Ports => port_rows(frame, scope, query, mut rows)
             .Processes => if scope == DOCKER { container_rows(frame, query, order.metric == MEMORY_KEY, mut rows) }
@@ -254,8 +259,7 @@ pub fn details(source: Option<Object>, scope: i64, order: ListOrder, upload: boo
     DetailList { data, owners, maximum }
 }
 
-@export("pulse_meter")
-pub fn meter(row: DetailRow, maximum: f64) -> f64 {
+priv fn meter(row: DetailRow, maximum: f64) -> f64 {
     if maximum <= 0.0 || row.level < 0.0 { return -1.0 }
     (102.0 * std.num.min(1.0, row.level / maximum)).round() / 2.0
 }

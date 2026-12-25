@@ -1,0 +1,330 @@
+namespace pulse
+
+// A cell keeps its process and detail item across autorelease pools. Its
+// button belongs to the view hierarchy. All other fields are plain values.
+@repr(C) @derive(Copy)
+priv struct CellStyle {
+    stop: Object
+    scope: i64
+    depth: u64
+    width: f64
+    sort: u32
+    upload: bool
+    live: bool
+}
+
+priv extern service Cells {
+    @objc_class("NSTableCellView") fn cells() -> Object
+    @objc("setIdentifier:") fn identify(view: Object, identifier: Object)
+    @c_symbol("pu_cell_label") fn label() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @objc("setProcess:") fn process(button: Object, value: Option<Object>)
+    @c_symbol("pu_open_row") fn open_row() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_row_cursor") fn row_cursor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_paint_row") fn paint_row() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+}
+
+priv fn register_cells() needs { Runtime, AppKit, Cells } {
+    let cls = Runtime.subclass(Cells.cells(), c"PUProcessCell", 0)
+    add_storage<CellStyle>(cls, c"_puStyle")
+    add_storage<DetailRow>(cls, c"_puRow")
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"accessibilityLabel", Cells.label().raw(), c"@@:")
+    method(cls, c"accessibilityPerformPress", Cells.open_row().raw(), c"B@:")
+    method(cls, c"resetCursorRects", Cells.row_cursor().raw(), c"v@:")
+    method(cls, c"drawRect:", Cells.paint_row().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(cls)
+}
+
+priv fn cell_style(view: Object) -> std.ffi.MutPtr<CellStyle> needs { Runtime, std.Unsafe } {
+    storage<CellStyle>(view, c"_puStyle")
+}
+
+priv fn cell_data(view: Object) -> std.ffi.MutPtr<DetailRow> needs { Runtime, std.Unsafe } {
+    storage<DetailRow>(view, c"_puRow")
+}
+
+priv fn new_cell(table: Object, frame: Rect, id: Object) -> Object
+        needs { Runtime, AppKit, Control, Buttons, Cells, Paint, Layer, std.Unsafe } {
+    let cell = Control.init(Runtime.alloc(Runtime.named(c"PUProcessCell")), frame)
+    Cells.identify(cell, id)
+    Layer.backed(cell, true)
+    let stop = Control.init(Runtime.alloc(Runtime.named(c"PUStopButton")), rect(389.0, 6.0, 39.0, 21.0))
+    defer Runtime.release(stop)
+    AppKit.title(stop, text(c"Stop"))
+    Control.tint(stop, .Some(color(0xff9ca7)))
+    Buttons.font(stop, font(11.0, Paint.semibold().read()))
+    AppKit.target(stop, table)
+    AppKit.action(stop, AppKit.selector(c"requestStop:"))
+    Control.add(cell, stop)
+    let slot = cell_style(cell)
+    let style = slot.read()
+    style.stop = stop
+    slot.write(style)
+    Runtime.autorelease(cell)
+}
+
+priv fn inspect_row(source: Object, process: Object, members: bool) -> bool needs { Runtime, Chart, Registry, View } {
+    let view = dashboard_for(source) ?? return false
+    if members { View.members(view, process) }
+    else { View.inspect(view, .Some(process)) }
+    true
+}
+
+@c_fn("pu_open_row")
+pub fn open_row(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, Chart, Registry, View, std.Unsafe } {
+        let row = cell_data(this).read()
+        let process = optional(row.owner) ?? return false
+        inspect_row(this, process, row.tasks > 1)
+    }
+}
+
+@c_fn("pu_row_cursor")
+pub fn row_cursor(this: Object, cmd: Selector) {
+    provide { Runtime, Menu, Buttons, std.Unsafe } {
+        if cell_data(this).read().owner.raw != 0 {
+            Buttons.cursor_rect(this, Menu.bounds(this), Buttons.hand(Buttons.cursors()))
+        }
+    }
+}
+
+priv fn cell_usage(row: DetailRow) -> Process needs { Rows } {
+    if row.owner.raw == 0 { process_key(0, 0) } else { Rows.usage(row.owner) }
+}
+
+priv fn row_name(row: DetailRow, scope: i64) -> Object needs { Rows, Identity } {
+    if scope == TRAFFIC_APPS && Identity.app_name(row.owner) is .Some(name) { return name }
+    if row.owner.raw == 0 { Rows.name(row.item) } else { Rows.name(row.owner) }
+}
+
+priv fn row_label(row: DetailRow, style: CellStyle, usage: Process) -> Object
+        needs { NS, AppKit, Collections, Rows, Identity, View, Format } {
+    let name = row_name(row, style.scope)
+    if row.tasks > 0 {
+        let owner = if style.scope == TRAFFIC_APPS {
+            join([decimal(row.tasks), text(if row.tasks == 1 { c" task" } else { c" tasks" })])
+        } else { join([text(c"PID "), decimal(usage.pid.to_u64())]) }
+        return join([name, text(c"  ·  "), owner, text(c"  ·  Down "), reading(NETWORK_KEY, row.down),
+                     text(c"  ·  Up "), reading(NETWORK_KEY, row.up)])
+    }
+    if group(style.scope) == .Graphics {
+        let cpu = if row.owner.raw == 0 { text(c"unavailable") } else { share(usage.cpu) }
+        return join([name, text(c"  ·  PID "), decimal(row.pid.to_u64()), text(c"  ·  CPU "), cpu,
+                     text(c"  ·  GPU time "), gpu_label(Rows.gpu(row.item)),
+                     text(if row.owner.raw != 0 && style.live { c"" } else { c"  ·  Read only" })])
+    }
+    if group(style.scope) == .Ports {
+        return join([name, text(c"  ·  PID "), decimal(usage.pid.to_u64()), text(c"  ·  "), port_type(row.item),
+                     text(c" "), decimal(Rows.port(row.item).to_u64()), text(c"  ·  "), port_scope(row.item)])
+    }
+    if style.scope == DOCKER {
+        return join([name, text(c"  ·  "), Identity.prefix(Rows.identifier(row.item), 12),
+                     text(c"\nCPU "), share(Rows.cpu(row.item)), text(c" of one guest core  ·  "),
+                     reading(MEMORY_KEY, Rows.memory(row.item)), text(c" memory")])
+    }
+    let agent = if Rows.agent(row.owner) is .Some(label) {
+        join([text(c"  ·  "), label, text(c" PID "), decimal(usage.agent.to_u64())])
+    } else { text(c"") }
+    let parent = if View.parent(row.owner) is .Some(p) {
+        join([text(c"\nParent  ·  "), Rows.name(p), text(c" (PID "), decimal(Rows.usage(p).pid.to_u64()), text(c")")])
+    } else { text(c"") }
+    join([name, text(c"  ·  PID "), decimal(usage.pid.to_u64()), agent, parent, text(c"\nCPU "), share(usage.cpu),
+          text(c" of this Mac  ·  "), reading(MEMORY_KEY, usage.memory.to_f64()), text(c" footprint\n"),
+          text(if style.live { c"Live process" } else { c"Historical sample  ·  Read only" })])
+}
+
+// AppKit asks for a label on demand. A live refresh does not need to
+// materialize all the labels to decide which bars to redraw.
+@c_fn("pu_cell_label")
+priv fn cell_label(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, NS, AppKit, Collections, Rows, Identity, View, Format, std.Unsafe } {
+        let row = cell_data(this).read()
+        if row.owner.raw == 0 && row.item.raw == 0 { return .None }
+        .Some(row_label(row, cell_style(this).read(), cell_usage(row)))
+    }
+}
+
+priv fn same_reading(key: u32, x: f64, y: f64) -> bool needs { AppKit, Format } {
+    x == y || AppKit.equal(process_reading(key, x), process_reading(key, y))
+}
+
+priv fn same_content(old: DetailRow, row: DetailRow, scope: i64, current: Process)
+        -> bool needs { AppKit, Rows, Identity, Format } {
+    if scope == TREE || old.tasks != row.tasks || !AppKit.equal(row_name(old, scope), row_name(row, scope)) { return false }
+    if scope == DOCKER {
+        return same_reading(CPU_KEY, Rows.cpu(old.item), Rows.cpu(row.item)) &&
+               same_reading(MEMORY_KEY, Rows.memory(old.item), Rows.memory(row.item))
+    }
+    let previous = cell_usage(old)
+    if previous.agent != current.agent { return false }
+    if current.agent != 0 && current.agent != current.pid && scope != TRAFFIC_APPS {
+        let before = Rows.agent(old.owner) ?? return false
+        let now = Rows.agent(row.owner) ?? return false
+        if !AppKit.equal(before, now) { return false }
+    }
+    match group(scope) {
+        .Traffic => same_reading(NETWORK_KEY, old.down, row.down) && same_reading(NETWORK_KEY, old.up, row.up)
+        .Ports => Rows.port(old.item) == Rows.port(row.item) && Rows.udp(old.item) == Rows.udp(row.item) &&
+                  Rows.binding(old.item) == Rows.binding(row.item)
+        .Graphics => same_reading(CPU_KEY, previous.cpu, current.cpu) &&
+                     same_reading(GPU_KEY, Rows.gpu(old.item), Rows.gpu(row.item))
+        .Processes => same_reading(CPU_KEY, previous.cpu, current.cpu) &&
+                      same_reading(MEMORY_KEY, previous.memory.to_f64(), current.memory.to_f64())
+    }
+}
+
+priv fn changed_row(old: DetailRow, row: DetailRow, scope: i64, current: Process) -> bool needs { Rows, AppKit } {
+    if old.owner.raw == 0 && old.item.raw == 0 { return true }
+    if scope == DOCKER {
+        return !AppKit.equal(Rows.identifier(old.item), Rows.identifier(row.item))
+    }
+    if group(scope) == .Graphics && old.pid != row.pid { return true }
+    let previous = cell_usage(old)
+    current.start != previous.start || current.pid != previous.pid
+}
+
+priv fn display_cell(view: Object, row: DetailRow, style: CellStyle, usage: Process, animated: bool)
+        needs { Runtime, AppKit, NS, Cells, Rows, Identity, Format, Control, Heart, Layer, Darwin, std.Unsafe } {
+    let data = cell_data(view)
+    let theme = cell_style(view)
+    let old = theme.read()
+    let prior = data.read()
+    let changed = animated && (old.scope != style.scope || changed_row(prior, row, style.scope, usage))
+    let same = animated && !changed && old.width == style.width && old.live == style.live &&
+               old.upload == style.upload && old.sort == style.sort && same_content(prior, row, style.scope, usage)
+    keep(view, c"puOwner", optional(row.owner))
+    if prior.item.raw != row.item.raw { keep(view, c"puItem", optional(row.item)) }
+    theme.write(style)
+    data.write(row)
+    let active = style.live && can_stop(usage)
+    AppKit.hidden(style.stop, !active)
+    Cells.process(style.stop, if active { optional(row.owner) } else { .None })
+    if same { return }
+    Control.invalidate(view, true)
+    let layer = Heart.layer(view) ?? return
+    let key = text(c"arrival")
+    Layer.remove(layer, key)
+    if changed {
+        let fade = Heart.animation(Layer.basic(), text(c"opacity"))
+        Layer.from(fade, real(0.55))
+        Layer.to(fade, number(1))
+        Heart.duration(fade, 0.19)
+        Heart.add(layer, fade, key)
+    }
+}
+
+priv fn row_icon(tile: Rect, row: DetailRow, scope: i64, agent: bool)
+        needs { AppKit, Control, Paint, Runtime, Heart, NS, Icons, Path, Rows, Collections, std.Unsafe } {
+    if scope == DOCKER {
+        rounded(inset(tile, 1.0, 1.0), 6.0, color(0x182b40))
+        draw_symbol(text(c"shippingbox.fill"), inset(tile, 4.0, 4.0), accent(NETWORK_KEY))
+    } else if row.owner.raw == 0 {
+        rounded(inset(tile, 1.0, 1.0), 6.0, color(0x2a2a34))
+        draw_symbol(text(c"lock.fill"), inset(tile, 5.0, 5.0), color(0xbdbdca))
+    } else if app_icon(Rows.bundle(row.owner)) is .Some(icon) {
+        draw_image(icon, inset(tile, -1.0, -1.0))
+    } else {
+        rounded(inset(tile, 1.0, 1.0), 6.0, color(if agent { 0x392937 } else { 0x2a2a34 }))
+        let name = text(if agent { c"chevron.left.forwardslash.chevron.right" } else { c"terminal" })
+        draw_symbol(name, inset(tile, 4.0, 4.0), color(if agent { 0xff9ca7 } else { 0xbdbdca }))
+    }
+}
+
+priv fn row_heading(row: DetailRow, style: CellStyle, usage: Process, height: f64) -> f64
+        needs { AppKit, Control, Paint, Runtime, Heart, NS, Icons, Path, Rows, Identity, Collections, Layer, View, std.Unsafe } {
+    let indent = std.num.min(style.depth, 5).to_f64() * 12.0
+    if style.depth > 0 {
+        let ink = color(0x776b7a)
+        rounded(rect(indent + 1.0, 0.0, 1.0, height / 2.0), 0.5, ink)
+        rounded(rect(indent + 1.0, height / 2.0, 5.0, 1.0), 0.5, ink)
+    }
+    row_icon(rect(3.0 + indent, (height - 24.0) / 2.0, 24.0, 24.0), row, style.scope, usage.agent != 0)
+    let edge = if row.tasks > 0 { if style.live { 180.0 } else { 196.0 } } else if style.live { 192.0 } else { 201.0 }
+    let width = edge - 35.0 - indent
+    if usage.agent != 0 && style.scope != TRAFFIC_APPS && (style.scope != TREE || usage.agent == usage.pid) {
+        let tag = if usage.agent == usage.pid { text(c"Agent") }
+                  else { join([text(c"via "), Rows.agent(row.owner) ?? text(c"")]) }
+        let face = font(10.0, Paint.semibold().read())
+        let size = text_width(tag, face).ceil() + 10.0
+        let badge = rect(edge - size, (height - 17.0) / 2.0, size, 17.0)
+        rounded(badge, 5.0, color(0x3a212b))
+        draw_text(tag, badge, face, color(0xff9aa7), CENTER)
+        width -= size + 4.0
+    }
+    draw_text(row_name(row, style.scope), rect(34.0 + indent, 0.0, width, height),
+              font(13.0, Paint.medium().read()), color(0xeeeef4), LEFT)
+    let identifier = if style.scope == TRAFFIC_APPS { join([decimal(row.tasks), text(c" ›")]) }
+                     else if style.scope == DOCKER { Identity.prefix(Rows.identifier(row.item), 6) }
+                     else if group(style.scope) == .Graphics { decimal(row.pid.to_u64()) }
+                     else { decimal(usage.pid.to_u64()) }
+    let face = digits(if style.scope == DOCKER { 11.0 } else { 11.5 }, Paint.regular().read())
+    draw_text(identifier, rect(edge, 0.0, 49.0, height), face, color(0xa6a6b3), RIGHT)
+    if !View.hidden(style.stop) { rounded(Layer.frame(style.stop), 6.0, Paint.alpha(accent(CPU_KEY), 0.115)) }
+    edge
+}
+
+priv fn port_columns(port: Object, live: bool, height: f64)
+        needs { AppKit, Runtime, Control, NS, Rows, Collections, Paint, std.Unsafe } {
+    let start = if live { 244.0 } else { 255.0 }
+    let bold = Paint.semibold().read()
+    draw_text(port_type(port), rect(start, 0.0, 29.0, height), font(10.0, bold), color(0xadaabb), RIGHT)
+    draw_text(decimal(Rows.port(port).to_u64()), rect(start + 29.0, 0.0, 44.0, height),
+              digits(12.0, bold), accent(NETWORK_KEY), RIGHT)
+    draw_text(port_scope(port), rect(start + 74.0, 0.0, if live { 65.0 } else { 75.0 }, height),
+              font(11.5, Paint.medium().read()), color(0xdadae3), RIGHT)
+}
+
+priv fn traffic_columns(row: DetailRow, style: CellStyle, edge: f64, height: f64)
+        needs { AppKit, Runtime, Control, Collections, Format, Paint, std.Unsafe } {
+    let right = if style.live { 383.0 } else { 423.0 }
+    let width = (right - edge - 49.0) / 2.0
+    let down = rect(right - 2.0 * width, 0.0, width - 2.0, height)
+    let up = rect(right - width, 0.0, width, height)
+    let face = digits(11.5, Paint.medium().read())
+    let dim = color(0xc8c9d3)
+    let ink = accent(NETWORK_KEY)
+    draw_text(reading(NETWORK_KEY, row.down), down, face, if style.upload { dim } else { ink }, RIGHT)
+    draw_text(reading(NETWORK_KEY, row.up), up, face, if style.upload { ink } else { dim }, RIGHT)
+    if style.width > 0.0 {
+        let end = if style.upload { right } else { down.x + down.width }
+        rounded(rect(end - 51.0, height - 5.0, style.width, 2.5), 1.25, ink)
+    }
+}
+
+priv fn resource_columns(row: DetailRow, style: CellStyle, usage: Process, height: f64)
+        needs { AppKit, Runtime, Control, Collections, Format, Paint, Rows, std.Unsafe } {
+    let cpu = rect(if style.live { 246.0 } else { 255.0 }, 0.0, 59.0, height)
+    let other = rect(if style.live { 309.0 } else { 328.0 }, 0.0, 74.0, height)
+    let gpu = group(style.scope) == .Graphics
+    let box = style.scope == DOCKER
+    let percent = if box { Rows.cpu(row.item) } else { usage.cpu }
+    let memory = if box { Rows.memory(row.item) } else { usage.memory.to_f64() }
+    let value = if gpu { gpu_label(Rows.gpu(row.item)) } else { reading(MEMORY_KEY, memory) }
+    if style.width >= 0.0 {
+        let x = if style.sort == CPU_KEY { cpu.x + cpu.width } else { other.x + other.width }
+        let bar = rect(x - 51.0, height - 5.0, 51.0, 2.5)
+        rounded(bar, 1.25, color(0x33333e))
+        bar.width = style.width
+        if style.width > 0.0 { rounded(bar, 1.25, accent(style.sort)) }
+    }
+    let medium = Paint.medium().read()
+    draw_text(share(percent), cpu, digits(12.5, medium), color(if style.sort == CPU_KEY { 0xff8493 } else { 0xc3c3cf }), RIGHT)
+    let ink = if style.sort == GPU_KEY { accent(GPU_KEY) } else if style.sort == MEMORY_KEY { color(0xc1acff) } else { color(0xdadae3) }
+    draw_text(value, other, digits(if gpu { 12.0 } else { 12.5 }, medium), ink, RIGHT)
+}
+
+@c_fn("pu_paint_row")
+pub fn paint_row(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, Menu, Control, Heart, NS, Icons, Paint, Collections, Rows, Layer, Identity, Format,
+              Path, View, std.Unsafe } {
+        let row = cell_data(this).read()
+        if row.owner.raw == 0 && row.item.raw == 0 { return }
+        let style = cell_style(this).read()
+        let usage = cell_usage(row)
+        let height = Menu.bounds(this).height
+        let edge = row_heading(row, style, usage, height)
+        if group(style.scope) == .Ports { port_columns(row.item, style.live, height) }
+        else if row.tasks != 0 { traffic_columns(row, style, edge, height) }
+        else { resource_columns(row, style, usage, height) }
+    }
+}

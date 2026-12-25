@@ -36,8 +36,3 @@ priv fn app_icon(bundle: Option<Object>) -> Option<Object> needs { Runtime, NS, 
     NS.put(cache, icon, key)
     .Some(icon)
 }
-
-@export("pulse_app_icon")
-pub fn app_icon_bridge(bundle: Option<Object>) -> Option<Object> needs { Runtime, NS, AppKit, Heart, Icons, Path } {
-    app_icon(bundle)
-}

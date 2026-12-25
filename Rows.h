@@ -12,7 +12,6 @@ static inline BOOL PUIsTrafficScope(PUScope scope) {
     return scope == PUTrafficApps || scope == PUTrafficProcesses;
 }
 
-NSImage *PUAppIcon(NSString *bundle);
 static inline NSString *PUPortScope(PUPort *port) {
     return (__bridge NSString *)pulse_port_scope((__bridge pulse_Object *)port);
 }
@@ -26,9 +25,6 @@ static inline NSString *PUGPUTime(double time) { return (__bridge NSString *)pul
 @property(nonatomic, copy) NSString *filter;
 @property(nonatomic, copy) NSString *trafficBundle;
 @property(nonatomic) BOOL sortUpload;
-@property(nonatomic, copy) void (^showMembers)(PUProcess *);
-@property(nonatomic, copy) void (^inspect)(PUProcess *);
-@property(nonatomic, copy) void (^requestStop)(PUProcess *);
 - (void)showFrame:(PUFrame *)frame scope:(PUScope)scope sortBy:(PUMetric)metric
         ascending:(BOOL)ascending live:(BOOL)live animated:(BOOL)animated;
 @end

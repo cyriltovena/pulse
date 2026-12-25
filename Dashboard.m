@@ -73,7 +73,6 @@ static PUButton *control(pulse_Object *button) {
     PUCheckAppKit();
     _chart = [[NSClassFromString(@"PUChart") alloc] initWithFrame:NSMakeRect(18, 161, 428, 168)];
     _chart.timeline = timeline;
-    __weak PUDashboard *weakSelf = self;
     [_chart setAccessibilityElement:YES];
     _chart.accessibilityRole = NSAccessibilityGroupRole;
     _chart.accessibilityHelp = @"Use the arrow keys to inspect samples. Press Space to resume live data.";
@@ -106,10 +105,7 @@ static PUButton *control(pulse_Object *button) {
     _search.maximumRecents = 0;
     _filters = pulse_filters(PURef(self), PURef(_search));
     PUCheckAppKit();
-    _table = [[PUProcessTable alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
-    _table.requestStop = ^(PUProcess *process) { [weakSelf reviewStop:process]; };
-    _table.inspect = ^(PUProcess *process) { [weakSelf inspectProcess:process]; };
-    _table.showMembers = ^(PUProcess *process) { [weakSelf showMembers:process]; };
+    _table = [[NSClassFromString(@"PUProcessTable") alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
     // Reserve room for a permanent scroller when the user selects Always in macOS.
     _scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(17, 441, 444, 165)];
     _scroll.drawsBackground = NO;
