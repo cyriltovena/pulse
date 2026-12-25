@@ -1,6 +1,6 @@
 Package {
     name: "pulse"
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
     ffi: Ffi {
         symbols: [
             "pulse_update", "pulse_rate", "pulse_append",

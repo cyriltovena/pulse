@@ -103,7 +103,7 @@ History stays in memory. An inspected view holds its snapshot until you return t
 
 ## Build and test
 
-Use a logged-in Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
+Use a logged-in Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion` package.
 
 ```sh
 make test
