@@ -120,10 +120,10 @@ pub fn set_tint(this: Object, cmd: Selector, tint: Option<Object>) {
     }
 }
 
-priv fn track_view(this: Object, cls: Object, options: u64) needs { Buttons, AppKit, Runtime, Menu } {
+priv fn track_view(this: Object, cls: Object, box: Rect, options: u64) needs { Buttons, AppKit, Runtime } {
     Buttons.update(this, cls)
     if get(this, c"puTrackingArea") is .Some(old) { Buttons.remove(this, old) }
-    let area = Buttons.area(Runtime.alloc(Buttons.tracking()), Menu.bounds(this), options, this, .None)
+    let area = Buttons.area(Runtime.alloc(Buttons.tracking()), box, options, this, .None)
     keep(this, c"puTrackingArea", .Some(area))
     Buttons.add(this, area)
     Runtime.release(area)
@@ -133,7 +133,7 @@ priv fn track_view(this: Object, cls: Object, options: u64) needs { Buttons, App
 pub fn track_button(this: Object, cmd: Selector) {
     provide { Buttons, AppKit, Runtime, Menu } {
         // Enter and exit in the visible area, even when the app is inactive.
-        track_view(this, Runtime.named(c"PUButton"), 0x01 | 0x80 | 0x200)
+        track_view(this, Runtime.named(c"PUButton"), Menu.bounds(this), 0x01 | 0x80 | 0x200)
     }
 }
 

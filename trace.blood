@@ -53,8 +53,7 @@ priv fn y_for(level: f64, scale: Scale, box: Rect) -> f64 {
 priv fn path() -> Object needs { Paint, Path } { Path.path(Paint.paths()) }
 priv fn white() -> Object needs { Control } { Control.white(Control.colors()) }
 
-@export("pulse_dot")
-pub fn dot(move center: Point, radius: f64, move ink: Object) needs { Path, Paint } {
+priv fn dot(move center: Point, radius: f64, move ink: Object) needs { Path, Paint } {
     Paint.set_fill(ink)
     Paint.fill(Path.oval(Paint.paths(), rect(center.x - radius, center.y - radius, 2.0 * radius, 2.0 * radius)))
 }
@@ -135,8 +134,7 @@ priv fn glint(glints: Object, last: Point, a: Point, b: Point, p: Point) needs {
 
 // End each fill at a missing sample. The cubic handles stay between
 // measured values, so the curve never invents a peak or dips below zero.
-@export("pulse_trace")
-pub fn trace(graph: Projection, metric: u32, move box: Rect, move scale: Scale, move ink: Object, large: bool)
+priv fn trace(graph: Projection, metric: u32, move box: Rect, move scale: Scale, move ink: Object, large: bool)
         -> Option<Object> needs { AppKit, Runtime, Collections, NS, Heart, Paint, Path, Control } {
     let cpu = metric == CPU_KEY
     let dense = box.width / (graph.end - graph.start) < (if large { 3.0 } else { 1.25 })
@@ -218,8 +216,7 @@ pub fn trace(graph: Projection, metric: u32, move box: Rect, move scale: Scale, 
     recent
 }
 
-@export("pulse_scale")
-pub fn axis_scale(metric: u32, move bounds: Plot, physical_memory: f64) -> Scale {
+priv fn axis_scale(metric: u32, bounds: Plot, physical_memory: f64) -> Scale {
     if metric == MEMORY_KEY {
         let gib = 1073741824.0
         if bounds.low < 0.0 { return Scale { low: 0.0, high: physical_memory } }

@@ -7,7 +7,6 @@
 
 @interface PUChart : NSView
 @property(nonatomic) PUTimeline *timeline;
-@property(nonatomic, copy) void (^selectionChanged)(void);
 @property(nonatomic, readonly) NSRect plot;
 - (void)refresh:(BOOL)animated;
 @end

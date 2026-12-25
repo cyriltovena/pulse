@@ -69,8 +69,8 @@ Package {
             "curveToPoint:controlPoint1:controlPoint2:", "closePath", "addClip", "NSGraphicsContext",
             "saveGraphicsState", "restoreGraphicsState", "NSRectClip", "NSRectFill", "NSGradient",
             "initWithColors:", "initWithStartingColor:endingColor:", "drawInRect:angle:",
-            "drawInBezierPath:angle:", "initWithContentsOfURL:", "fmod", "pulse_dot",
-            "pulse_stroke", "pulse_trace", "pulse_scale",
+            "drawInBezierPath:angle:", "initWithContentsOfURL:", "fmod",
+            "pulse_stroke",
             "NSButton", "updateTrackingAreas", "mouseDown:", "setBordered:", "setFont:", "font",
             "isEnabled", "isHighlighted", "isEqual:", "NSTrackingArea",
             "initWithRect:options:owner:userInfo:", "removeTrackingArea:", "addTrackingArea:", "NSCursor",
@@ -80,7 +80,20 @@ Package {
             "class_getInstanceVariable", "ivar_getOffset", "pu_property", "pu_accept", "pu_set_timeline",
             "metric", "range", "end", "index", "peak", "history", "frame", "sample", "samples",
             "inspecting", "locked", "cursor", "hasSuffix:", "substringToIndex:",
-            "componentsSeparatedByString:", "pu_paint_tile"
+            "componentsSeparatedByString:", "pu_paint_tile",
+            "setWantsLayer:", "setMasksToBounds:", "addSublayer:", "setBackgroundColor:",
+            "setBorderColor:", "setCornerRadius:", "setBorderWidth:", "setOpacity:", "CGColor",
+            "CAShapeLayer", "setStrokeColor:", "setFillColor:", "setLineCap:", "kCALineCapRound",
+            "setActions:", "NSNull", "null", "setPath:", "CGPath", "setFrameOrigin:", "position",
+            "anchorPoint", "presentationLayer", "animationForKey:", "removeAnimationForKey:",
+            "CABasicAnimation", "setFromValue:", "setToValue:", "setKeyTimes:", "setTimingFunction:",
+            "setTimingFunctions:", "CAMediaTimingFunction", "functionWithName:",
+            "functionWithControlPoints::::", "kCAMediaTimingFunctionLinear",
+            "hitTest:", "superview", "respondsToSelector:", "showTopProcesses", "locationInWindow",
+            "convertPoint:fromView:", "crosshairCursor", "inspect:target:radius:lock:",
+            "setLineDash:count:phase:", "NSProcessInfo", "processInfo", "physicalMemory", "pu_paint_wave",
+            "pu_paint_tip", "pu_init_chart", "pu_chart_hit", "pu_chart_plot", "pu_refresh_chart",
+            "pu_paint_chart", "pu_chart_track", "pu_chart_cursor", "pu_explore"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

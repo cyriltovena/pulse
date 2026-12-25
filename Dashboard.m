@@ -71,10 +71,9 @@ static PUButton *control(pulse_Object *button) {
     [self addSubview:_heart];
     _toolbar = pulse_toolbar(PURef(self), PURef(timeline));
     PUCheckAppKit();
-    _chart = [[PUChart alloc] initWithFrame:NSMakeRect(18, 161, 428, 168)];
+    _chart = [[NSClassFromString(@"PUChart") alloc] initWithFrame:NSMakeRect(18, 161, 428, 168)];
     _chart.timeline = timeline;
     __weak PUDashboard *weakSelf = self;
-    _chart.selectionChanged = ^{ [weakSelf showTopProcesses]; };
     [_chart setAccessibilityElement:YES];
     _chart.accessibilityRole = NSAccessibilityGroupRole;
     _chart.accessibilityHelp = @"Use the arrow keys to inspect samples. Press Space to resume live data.";

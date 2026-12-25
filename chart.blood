@@ -1,0 +1,447 @@
+namespace pulse
+
+// AppKit retains the view tree and the corresponding sublayers. These
+// references borrow them for the lifetime of the chart.
+@repr(C) @derive(Copy)
+priv struct ChartViews {
+    clip: Object
+    wave: Object
+    reflection: Object
+    cursor: Object
+    tip: Object
+    echo: Object
+    metric: u32
+}
+
+@repr(C) @derive(Copy)
+priv struct Wave {
+    start: f64
+    end: f64
+    range: f64
+    bounds: Plot
+    scale: Scale
+}
+
+priv extern service Chart {
+    @objc_super("hitTest:") fn hit(view: Object, cls: Object, move point: Point) -> Option<Object>
+    @objc("superview") fn parent(view: Object) -> Option<Object>
+    @objc("respondsToSelector:") fn responds(obj: Object, sel: Selector) -> bool
+    @objc("showTopProcesses") fn changed(dashboard: Object)
+    @objc("locationInWindow") fn location(event: Object) -> Point
+    @objc("convertPoint:fromView:") fn convert(view: Object, move p: Point, from: Option<Object>) -> Point
+    @objc("crosshairCursor") fn crosshair(cls: Object) -> Object
+    @objc("inspect:target:radius:lock:") fn inspect(timeline: Object, time: f64, target: f64, radius: f64, lock: bool)
+    @objc("setLineDash:count:phase:") fn dash(path: Object, @ptr dashes: [f64], count: i64, phase: f64)
+    @objc_class("NSProcessInfo") fn info_class() -> Object
+    @objc("processInfo") fn info(cls: Object) -> Object
+    @objc("physicalMemory") fn memory(info: Object) -> u64
+    @c_symbol("pu_paint_wave") fn draw_wave() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+    @c_symbol("pu_paint_tip") fn draw_tip() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+    @c_symbol("pu_init_chart") fn init_chart() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> Option<Object>>
+    @c_symbol("pu_chart_hit") fn chart_hit() -> std.ffi.CFn<fn(Object, Selector, move Point) -> Option<Object>>
+    @c_symbol("pu_chart_plot") fn chart_plot() -> std.ffi.CFn<fn(Object, Selector) -> Rect>
+    @c_symbol("pu_refresh_chart") fn refresh_chart() -> std.ffi.CFn<fn(Object, Selector, bool) -> ()>
+    @c_symbol("pu_paint_chart") fn paint_chart() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+    @c_symbol("pu_chart_track") fn chart_track() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_chart_cursor") fn chart_cursor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_explore") fn explore() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+}
+
+priv fn register_chart() needs { Runtime, AppKit, Chart } {
+    let clip = Runtime.subclass(Runtime.view(), c"PUPlotClip", 0)
+    method(clip, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    Runtime.register(clip)
+    let wave = Runtime.subclass(Runtime.view(), c"PUWave", 0)
+    add_storage<Wave>(wave, c"_puWave")
+    add_storage<[ChartPoint; 902]>(wave, c"_puPoints")
+    method(wave, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(wave, c"drawRect:", Chart.draw_wave().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(wave)
+    let tip = Runtime.subclass(Runtime.view(), c"PUTip", 0)
+    method(tip, c"drawRect:", Chart.draw_tip().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(tip)
+    let cls = Runtime.subclass(Runtime.view(), c"PUChart", 0)
+    add_storage<ChartViews>(cls, c"_puChart")
+    timeline_property(cls)
+    method(cls, c"initWithFrame:", Chart.init_chart().raw(), c"@@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"hitTest:", Chart.chart_hit().raw(), c"@@:{CGPoint=dd}")
+    method(cls, c"acceptsFirstMouse:", Runtime.accept().raw(), c"B@:@")
+    method(cls, c"plot", Chart.chart_plot().raw(), c"{CGRect={CGPoint=dd}{CGSize=dd}}@:")
+    method(cls, c"refresh:", Chart.refresh_chart().raw(), c"v@:B")
+    method(cls, c"drawRect:", Chart.paint_chart().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    method(cls, c"updateTrackingAreas", Chart.chart_track().raw(), c"v@:")
+    method(cls, c"resetCursorRects", Chart.chart_cursor().raw(), c"v@:")
+    method(cls, c"mouseMoved:", Chart.explore().raw(), c"v@:@")
+    method(cls, c"mouseDown:", Chart.explore().raw(), c"v@:@")
+    method(cls, c"mouseDragged:", Chart.explore().raw(), c"v@:@")
+    method(cls, c"mouseExited:", Chart.explore().raw(), c"v@:@")
+    Runtime.register(cls)
+}
+
+priv fn chart_views(this: Object) -> std.ffi.MutPtr<ChartViews> needs { Runtime, std.Unsafe } {
+    storage<ChartViews>(this, c"_puChart")
+}
+
+priv fn wave_state(wave: Object) -> std.ffi.MutPtr<Wave> needs { Runtime, std.Unsafe } {
+    storage<Wave>(wave, c"_puWave")
+}
+
+priv fn wave_points(wave: Object) -> std.ffi.MutPtr<[ChartPoint; 902]> needs { Runtime, std.Unsafe } {
+    storage<[ChartPoint; 902]>(wave, c"_puPoints")
+}
+
+@c_fn("pu_init_chart")
+pub fn init_chart(this: Object, cmd: Selector, move frame: Rect) -> Option<Object> {
+    provide { Runtime, AppKit, Control, Buttons, Heart, Layer, Paint, Menu, Collections, std.Unsafe } {
+        let view = Buttons.init(this, Runtime.named(c"PUChart"), frame) ?? return .None
+        Layer.backed(view, true)
+        let clip = Runtime.new(Runtime.named(c"PUPlotClip"))
+        defer Runtime.release(clip)
+        Layer.backed(clip, true)
+        Layer.mask(Layer.of(clip), true)
+        Control.add(view, clip)
+        let wave = Runtime.new(Runtime.named(c"PUWave"))
+        defer Runtime.release(wave)
+        Layer.backed(wave, true)
+        let reflection = Heart.create_layer(Layer.shapes())
+        Layer.fill(reflection, .None)
+        Layer.stroke(reflection, Layer.cg(color(0xffe6da)))
+        Paint.width(reflection, 2.0)
+        Layer.cap(reflection, Layer.round().read())
+        Layer.opacity(reflection, 0.0)
+        let null = Layer.null(Layer.nulls())
+        let disabled = [null, null, null]
+        Layer.actions(reflection, attributes([text(c"path"), text(c"bounds"), text(c"position")], disabled))
+        keep(wave, c"reflection", .Some(reflection))
+        Layer.add(Layer.of(wave), reflection)
+        Control.add(clip, wave)
+        let cursor = Heart.create_layer(Heart.layers())
+        Layer.background(cursor, Layer.cg(Paint.alpha(white(), 0.65)))
+        Layer.actions(cursor, attributes([text(c"position"), text(c"bounds"), text(c"hidden")], disabled))
+        Layer.add(Layer.of(view), cursor)
+        let tip = Control.init(Runtime.alloc(Runtime.named(c"PUTip")), rect(0.0, 0.0, 20.0, 20.0))
+        defer Runtime.release(tip)
+        Layer.backed(tip, true)
+        let echo = Heart.create_layer(Heart.layers())
+        Control.frame(echo, inset(Menu.bounds(tip), 2.0, 2.0))
+        Layer.radius(echo, 8.0)
+        Layer.border_width(echo, 1.0)
+        Layer.opacity(echo, 0.0)
+        Layer.add(Layer.of(tip), echo)
+        Control.add(view, tip)
+        chart_views(view).write(ChartViews { clip, wave, reflection, cursor, tip, echo, metric: CPU_KEY })
+        .Some(view)
+    }
+}
+
+@c_fn("pu_paint_tip")
+pub fn paint_tip(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { AppKit, Runtime, Control, Menu, Paint, Path } {
+        let ink = get(this, c"puTipColor") ?? return
+        let box = Menu.bounds(this)
+        let center = pt(mid_x(box), mid_y(box))
+        dot(center, 9.0, Paint.alpha(ink, 0.19))
+        dot(center, 4.7, ink)
+        dot(center, 2.4, white())
+    }
+}
+
+@c_fn("pu_paint_wave")
+pub fn paint_wave(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { AppKit, Runtime, Control, Menu, NS, Heart, Collections, Paint, Path, Layer, Time, std.Unsafe } {
+        let timeline = get(this, c"timeline") ?? return
+        let state = wave_state(this).read()
+        let box = inset(Menu.bounds(this), 0.0, 5.0)
+        let metric = Time.metric(timeline)
+        let ink = accent(metric)
+        let scale = state.scale
+        let graph = Projection { start: state.start, end: state.end, range: state.range,
+                                 bounds: state.bounds, points: wave_points(this).read() }
+        let edge = trace(graph, metric, box, scale, ink, true)
+        if get(this, c"reflection") is .Some(light) {
+            Layer.path(light, if edge is .Some(line) { Layer.cg_path(line) } else { .None })
+        }
+        let peak = Time.peak(timeline)
+        let history = Time.history(timeline)
+        if peak < NS.count(history) {
+            let sample = Time.samples(history).read_at(peak)
+            let x = x_for(sample.time, state.start, state.end, box)
+            let y = y_for(metric_value(sample, metric), scale, box)
+            if x > 5.0 && x < box.width - 6.0 {
+                dot(pt(x, y), 4.0, ink)
+                dot(pt(x, y), 2.0, color(0x1b141d))
+            }
+        }
+    }
+}
+
+priv fn plot_rect(this: Object, metric: u32) -> Rect needs { Menu } {
+    let left = if metric == NETWORK_KEY { 72.0 } else if metric == MEMORY_KEY { 66.0 } else { 42.0 }
+    let box = Menu.bounds(this)
+    rect(left, 18.0, box.width - left - 7.0, box.height - 49.0)
+}
+
+priv fn chart_plot(this: Object) -> Rect needs { AppKit, Runtime, Time, Menu } {
+    let metric = if get(this, c"timeline") is .Some(timeline) { Time.metric(timeline) } else { CPU_KEY }
+    plot_rect(this, metric)
+}
+
+@c_fn("pu_chart_plot")
+pub fn get_plot(this: Object, cmd: Selector) -> Rect {
+    provide { AppKit, Runtime, Menu, Time } { chart_plot(this) }
+}
+
+priv fn update_wave(view: Object, views: ChartViews, timeline: Object, box: Rect, metric: u32) -> Wave
+        needs { Runtime, AppKit, Control, Menu, Time, NS, Chart, std.Unsafe } {
+    let graph = project(timeline, metric)
+    let memory = if metric == MEMORY_KEY && graph.bounds.low < 0.0 {
+        Chart.memory(Chart.info(Chart.info_class())).to_f64()
+    } else { 0.0 }
+    let wave = Wave { start: graph.start, end: graph.end, range: graph.range, bounds: graph.bounds,
+                      scale: axis_scale(metric, graph.bounds, memory) }
+    let next = views
+    next.metric = metric
+    chart_views(view).write(next)
+    wave_state(views.wave).write(wave)
+    wave_points(views.wave).write(graph.points)
+    keep(views.wave, c"timeline", .Some(timeline))
+    Control.frame(views.clip, inset(box, 0.0, -5.0))
+    Control.frame(views.wave, Menu.bounds(views.clip))
+    Control.frame(views.reflection, Menu.bounds(views.wave))
+    Control.invalidate(views.wave, true)
+    wave
+}
+
+priv fn move_wave(views: ChartViews, old: Wave, next: Wave, box: Rect, metric: u32, gap: f64,
+                  prior: f64, level: f64, previous_y: f64, y: f64, ink: Object)
+        needs { AppKit, Layer, NS, Heart, Collections, Menu, std.Unsafe } {
+    let wave = Layer.of(views.wave)
+    let tip = Layer.of(views.tip)
+    let duration = std.num.min(0.98, 0.97 * gap)
+    let span = old.end - old.start
+    let stretch = (next.end - next.start) / span
+    let anchor = Layer.anchor(wave)
+    let dx = box.width * ((next.start - old.start) / span + (stretch - 1.0) * anchor.x)
+    let scale = next.scale
+    let resize = 0.0
+    if scale.high != old.scale.high || scale.low != old.scale.low {
+        let factor = (scale.high - scale.low) / (old.scale.high - old.scale.low)
+        let origin = Menu.bounds(views.wave).height * anchor.y
+        let dy = (box.height + 5.0 - origin) * (1.0 - factor) +
+                 box.height * (old.scale.low - scale.low) / (old.scale.high - old.scale.low)
+        // Rebase extreme network spikes immediately rather than magnifying
+        // a bitmap by several orders of magnitude.
+        if factor >= 0.25 && factor <= 4.0 && dy.abs() <= box.height * 4.0 {
+            resize = 0.20 * duration
+            animate(wave, c"transform.scale.y", factor, 1.0, resize)
+            animate(wave, c"transform.translation.y", dy, 0.0, resize)
+        }
+    }
+    advance(wave, c"transform.translation.x", dx, dx, 0.0, duration, resize, false)
+    if (stretch - 1.0).abs() > 0.0001 {
+        advance(wave, c"transform.scale.x", stretch, stretch, 1.0, duration, resize, false)
+    }
+    let tip_y = Layer.position(tip).y
+    let prior_y = tip_y + y_for(prior, scale, box) - y
+    let curved = box.width / (next.end - next.start) >= 3.0
+    advance(tip, c"position.y", previous_y, prior_y, tip_y, duration, resize, curved)
+    let intensity = std.num.min(1.0, (level - prior).abs() / (scale.high - scale.low) * 4.0)
+    if metric == CPU_KEY && curved && intensity > 0.06 {
+        let light = views.reflection
+        animate(light, c"strokeStart", 0.0, 0.85, duration)
+        animate(light, c"strokeEnd", 0.15, 1.0, duration)
+        let shine = Heart.animation(Heart.keyframes(), text(c"opacity"))
+        Heart.values(shine, objects([number(0), real(0.25 + 0.65 * intensity), real(0.36 + 0.6 * intensity), number(0)]))
+        Heart.duration(shine, duration)
+        Heart.add(light, shine, text(c"reflection"))
+    }
+    if intensity > 0.02 {
+        Layer.border(views.echo, Layer.cg(ink))
+        animate(views.echo, c"transform.scale", 0.7, 1.35 + 0.7 * intensity, 0.8)
+        animate(views.echo, c"opacity", 0.32 + 0.44 * intensity, 0.0, 0.8)
+    }
+}
+
+@c_fn("pu_refresh_chart")
+pub fn refresh_chart(this: Object, cmd: Selector, animated: bool) {
+    provide { Runtime, AppKit, Control, Menu, Time, NS, Chart, Layer, Heart, Collections, std.Unsafe } {
+        let timeline = get(this, c"timeline") ?? return
+        let views = chart_views(this).read()
+        let old = wave_state(views.wave).read()
+        let metric = Time.metric(timeline)
+        let box = plot_rect(this, metric)
+        let previous_y = Layer.position(Layer.of(views.tip)).y
+        // Scrubbing changes the cursor and readouts, never the cached wave.
+        let next = if old.start != Time.start(timeline) || old.end != Time.end(timeline) ||
+                      old.range != Time.range(timeline) || metric != views.metric {
+            update_wave(this, views, timeline, box, metric)
+        } else { old }
+        Control.invalidate(this, true)
+        Heart.clear(Layer.of(views.wave))
+        Heart.clear(views.reflection)
+        Heart.clear(Layer.of(views.tip))
+        Heart.clear(views.echo)
+        let amount = if Time.frame(timeline) is .Some(frame) { metric_value(Time.sample(frame), metric) } else { -1.0 }
+        let x = x_for(Time.cursor(timeline), next.start, next.end, box)
+        let held = Time.inspecting(timeline)
+        AppKit.hidden(views.cursor, !held)
+        Control.frame(views.cursor, rect(x - 0.5, box.y - 5.0, 1.0, box.height + 10.0))
+        AppKit.hidden(views.tip, amount < 0.0)
+        if amount < 0.0 { return }
+        let y = y_for(amount, next.scale, box)
+        let ink = accent(metric)
+        keep(views.tip, c"puTipColor", .Some(ink))
+        Layer.origin(views.tip, pt(x - 10.0, y - 10.0))
+        Control.invalidate(views.tip, true)
+        if !animated || held || old.end <= old.start { return }
+        let history = Time.history(timeline)
+        let n = NS.count(history)
+        if n < 2 { return }
+        let samples = Time.samples(history)
+        let before = samples.read_at(n - 2)
+        let gap = samples.read_at(n - 1).time - before.time
+        let prior = metric_value(before, metric)
+        if gap <= 0.0 || gap > GAP_SECONDS || prior < 0.0 || old.end != before.time { return }
+        move_wave(views, old, next, box, metric, gap, prior, amount, previous_y, y, ink)
+    }
+}
+
+@c_fn("pu_paint_chart")
+pub fn paint_chart(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, Control, Menu, Time, NS, Chart, Format, Paint, Path, Collections, std.Unsafe } {
+        let timeline = get(this, c"timeline") ?? return
+        let history = Time.history(timeline)
+        let metric = Time.metric(timeline)
+        let box = plot_rect(this, metric)
+        let views = chart_views(this).read()
+        let wave = wave_state(views.wave).read()
+        let scale = wave.scale
+        let axis = color(0xb4b2be)
+        let face = digits(11.0, Paint.medium().read())
+        let grid = path()
+        let bottom = box.y + box.height
+        for i in 0..5 {
+            let y = bottom - box.height * i.to_f64() / 4.0
+            Path.start(grid, pt(box.x, y))
+            Path.line(grid, pt(box.x + box.width, y))
+            if i % 2 == 0 {
+                let tick = scale.low + (scale.high - scale.low) * i.to_f64() / 4.0
+                let label = if tick != 0.0 { reading(metric, tick) } else { text(c"0") }
+                draw_text(label, rect(0.0, y - 10.0, box.x - 7.0, 20.0), face, axis, RIGHT)
+            }
+        }
+        for i in 0..9 {
+            let x = box.x + box.width * i.to_f64() / 8.0
+            Path.start(grid, pt(x, box.y))
+            Path.line(grid, pt(x, bottom))
+        }
+        Chart.dash(grid, [1.0, 4.0], 2, 0.0)
+        stroke(grid, 0.9, Paint.alpha(white(), 0.17))
+        let count = NS.count(history)
+        if Time.peak(timeline) >= count {
+            let message = if count < 2 { text(c"Collecting the first samples…") }
+                else { join([metric_name(metric), text(c" data unavailable")]) }
+            draw_text(message, box, font(13.0, Paint.medium().read()), color(0xc6c6d1), CENTER)
+        }
+        if count == 0 { return }
+        let samples = Time.samples(history)
+        let last = samples.read_at(count - 1)
+        let label_y = bottom + 10.0
+        let held = Time.inspecting(timeline)
+        let tag = if held && Time.frame(timeline) is .Some(frame) {
+            let sample = Time.sample(frame)
+            join([clock(sample.wall), text(c"   ·   "), reading(metric, metric_value(sample, metric))])
+        } else { text(c"No data") }
+        let tag_face = digits(11.0, Paint.semibold().read())
+        let half = if held { (text_width(tag, tag_face) / 2.0).ceil() + 9.0 } else { 0.0 }
+        let cursor = x_for(Time.cursor(timeline), wave.start, wave.end, box)
+        let center = std.num.min(std.num.max(cursor, box.x + half), box.x + box.width - half)
+        for i in 0..3 {
+            let time = wave.start + (wave.end - wave.start) * i.to_f64() / 2.0
+            if time < samples.read().time - 0.01 { continue }
+            let x = box.x + (box.width - 56.0) * i.to_f64() / 2.0
+            if held && (x + 28.0 - center).abs() < half + 36.0 { continue }
+            let label = if i == 2 && !held { text(c"Now") } else { clock(last.wall + time - last.time) }
+            let alignment = if i == 0 { LEFT } else if i == 1 { CENTER } else { RIGHT }
+            draw_text(label, rect(x, label_y, 56.0, 20.0), face, axis, alignment)
+        }
+        if held {
+            let badge = rect(center - half, label_y, 2.0 * half, 20.0)
+            rounded(badge, 6.0, color(0xedeef2))
+            draw_text(tag, badge, tag_face, color(0x16161b), CENTER)
+        }
+    }
+}
+
+@c_fn("pu_chart_hit")
+pub fn chart_hit(this: Object, cmd: Selector, move point: Point) -> Option<Object> {
+    provide { Chart, Runtime } {
+        if Chart.hit(this, Runtime.named(c"PUChart"), point) is .Some { .Some(this) } else { .None }
+    }
+}
+
+@c_fn("pu_chart_track")
+pub fn chart_track(this: Object, cmd: Selector) {
+    provide { Runtime, Buttons, AppKit, Menu, Time } {
+        let box = inset(chart_plot(this), -5.0, -8.0)
+        track_view(this, Runtime.named(c"PUChart"), box, 0x01 | 0x02 | 0x80)
+    }
+}
+
+@c_fn("pu_chart_cursor")
+pub fn chart_cursor(this: Object, cmd: Selector) {
+    provide { Runtime, Buttons, AppKit, Menu, Time, Chart } {
+        Buttons.cursor_rect(this, chart_plot(this), Chart.crosshair(Buttons.cursors()))
+    }
+}
+
+priv fn inside(point: Point, box: Rect) -> bool {
+    point.x >= box.x && point.x < box.x + box.width && point.y >= box.y && point.y < box.y + box.height
+}
+
+priv fn signal_selection(this: Object) needs { Chart, AppKit } {
+    if Chart.parent(this) is .Some(parent) && Chart.responds(parent, AppKit.selector(c"showTopProcesses")) {
+        Chart.changed(parent)
+    }
+}
+
+@c_fn("pu_explore")
+pub fn chart_interaction(this: Object, cmd: Selector, event: Object) {
+    provide { Runtime, AppKit, Chart, Menu, Time, Layer, std.Unsafe } {
+        let timeline = get(this, c"timeline") ?? return
+        let inspecting = Time.inspecting(timeline)
+        let holding = Time.locked(timeline)
+        if cmd.raw == AppKit.selector(c"mouseExited:").raw {
+            if inspecting && !holding {
+                Menu.live(timeline)
+                signal_selection(this)
+            }
+            return
+        }
+        let lock = cmd.raw != AppKit.selector(c"mouseMoved:").raw
+        let p = Chart.convert(this, Chart.location(event), .None)
+        let box = plot_rect(this, Time.metric(timeline))
+        if !lock && (holding || !inside(p, inset(box, -5.0, -8.0))) { return }
+        let wave = chart_views(this).read().wave
+        let layer = Layer.of(wave)
+        let x = p.x - box.x
+        // Use the presentation layer so a click during the live pan
+        // selects the sample under the pointer, not its final position.
+        if !inspecting && Layer.animation(layer, text(c"transform.translation.x")) is .Some &&
+           Layer.presentation(layer) is .Some(displayed) {
+            let frame = Layer.frame(displayed)
+            if frame.width > 0.0 { x = (x - frame.x) * box.width / frame.width }
+        }
+        let fraction = std.num.clamp(x / box.width, 0.0, 1.0)
+        let start = Time.start(timeline)
+        let span = Time.end(timeline) - start
+        let scale = wave_state(wave).read().scale
+        let target = scale.low + (box.y + box.height - p.y) / box.height * (scale.high - scale.low)
+        let previous = Time.cursor(timeline)
+        Chart.inspect(timeline, start + span * fraction, target, span * 0.6 / box.width, lock)
+        if previous != Time.cursor(timeline) || holding != Time.locked(timeline) || inspecting != Time.inspecting(timeline) {
+            signal_selection(this)
+        }
+    }
+}

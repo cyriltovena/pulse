@@ -486,7 +486,7 @@ static void captureDemo(void) {
 
 static void testScaleTransition(void) {
     PUTimeline *timeline = [PUTimeline new];
-    PUChart *chart = [[PUChart alloc] initWithFrame:NSMakeRect(0, 0, 428, 168)];
+    PUChart *chart = [[NSClassFromString(@"PUChart") alloc] initWithFrame:NSMakeRect(0, 0, 428, 168)];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:chart.bounds styleMask:NSWindowStyleMaskBorderless
         backing:NSBackingStoreBuffered defer:NO];
     window.contentView = chart;
