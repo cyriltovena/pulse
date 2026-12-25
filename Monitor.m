@@ -2,17 +2,6 @@
 #import <AppKit/AppKit.h>
 #import <libproc.h>
 
-static NSString *agentName(const char *name) {
-    if (!strcmp(name, "codex")) return @"Codex";
-    if (!strcmp(name, "claude")) return @"Claude";
-    if (!strcmp(name, "cursor-agent")) return @"Cursor Agent";
-    if (!strcmp(name, "opencode")) return @"OpenCode";
-    if (!strcmp(name, "gemini")) return @"Gemini";
-    if (!strcmp(name, "aider")) return @"Aider";
-    if (!strcmp(name, "copilot")) return @"Copilot";
-    return nil;
-}
-
 @interface PUIdentity : NSObject
 @property(nonatomic, readonly) NSString *name, *appName, *bundleID, *executable;
 - (instancetype)initWithPID:(pid_t)pid executable:(NSString *)name;
@@ -49,14 +38,11 @@ BOOL PUMatchesProcess(NSString *name, NSString *agent, uint32_t pid, NSString *f
 - (instancetype)initWithUsage:(pulse_Process)usage identity:(PUIdentity *)identity agent:(NSString *)agent;
 @end
 
-static int comparePIDs(const void *left, const void *right) {
-    pid_t a = *(const pid_t *)left, b = *(const pid_t *)right;
-    return (a > b) - (a < b);
-}
-
-typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
-
 @interface PUFrame ()
+@property(nonatomic, readwrite) NSUInteger total;
+@property(nonatomic, readwrite) double attributedCPU;
+@property(nonatomic, readwrite) PUPortSample *sockets;
+@property(nonatomic, readwrite) PUTrafficSample *traffic;
 @property(nonatomic, readwrite) NSData *coreData;
 @property(nonatomic, readwrite) PUDockerSample *docker;
 @property(nonatomic, readwrite) PUGPUSample *graphics;
@@ -177,66 +163,5 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
     return self;
 }
 
-- (void)readProcessesAfter:(PUFrame *)last elapsed:(uint64_t)elapsed
-                   traffic:(PUTrafficReader *)reader seconds:(double)seconds {
-    NSData *baseline = [last processData];
-    const pulse_Process *previous = baseline.bytes;
-    NSUInteger j = 0;
-    int capacity = proc_listallpids(NULL, 0) + 128;
-    NSMutableData *list = [NSMutableData dataWithLength:capacity * sizeof(pid_t)];
-    pid_t *pids = list.mutableBytes;
-    int count = proc_listallpids(pids, (int)list.length);
-    if (count <= 0 || count >= capacity) return;
-    qsort(pids, count, sizeof(pid_t), comparePIDs);
-
-    NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(pulse_Process)];
-    pulse_Process *rows = data.mutableBytes;
-    NSMutableArray *labels = [NSMutableArray arrayWithCapacity:count];
-    NSMutableDictionary *roots = [NSMutableDictionary dictionary];
-    NSUInteger visible = 0;
-    for (int i = 0; i < count; i++) {
-        pid_t pid = pids[i];
-        if (pid <= 0) continue;
-        _total++;
-        struct rusage_info_v0 usage;
-        struct proc_bsdinfo info;
-        if (proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t *)&usage) ||
-            proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) continue;
-
-        // Classify by exact executable name, never argv or environment.
-        PUName name = {0};
-        if (info.pbi_name[0]) memcpy(name, info.pbi_name, sizeof(info.pbi_name));
-        else memcpy(name, info.pbi_comm, sizeof(info.pbi_comm));
-        while (j < last.visible && previous[j].pid < (uint32_t)pid) j++;
-        PUIdentity *identity = nil;
-        if (j < last.visible && previous[j].pid == (uint32_t)pid && previous[j].start == usage.ri_proc_start_abstime)
-            identity = last->_records[j].identity;
-        if (!identity || strcmp(name, identity.executable.UTF8String))
-            identity = [[NSClassFromString(@"PUIdentity") alloc] initWithPID:pid executable:[NSString stringWithUTF8String:name] ?: @""];
-        [labels addObject:identity];
-        NSString *agent = agentName(name);
-        if (agent) roots[@(pid)] = agent;
-        rows[visible++] = (pulse_Process){
-            .pid = pid, .parent = info.pbi_ppid, .start = usage.ri_proc_start_abstime,
-            .ticks = usage.ri_user_time + usage.ri_system_time, .memory = usage.ri_phys_footprint,
-            .agent = agent ? pid : 0
-        };
-    }
-    _attributedCPU = pulse_processes(previous, last.visible, rows, visible,
-                                     elapsed, (uint32_t)NSProcessInfo.processInfo.processorCount);
-    _sockets = [[NSClassFromString(@"PUPortSample") alloc] initWithRows:rows count:visible];
-    _traffic = [reader read:rows count:visible wall:_sample.wall seconds:seconds];
-    NSMutableArray *records = [NSMutableArray arrayWithCapacity:visible];
-    j = 0;
-    for (NSUInteger i = 0; i < visible; i++) {
-        while (j < last.visible && previous[j].pid < rows[i].pid) j++;
-        if (j < last.visible && !memcmp(previous + j, rows + i, sizeof(*rows)) &&
-            last->_records[j].identity == labels[i]) {
-            [records addObject:last->_records[j]];
-        } else {
-            [records addObject:[[PURecord alloc] initWithRow:rows[i] identity:labels[i]]];
-        }
-    }
-    [self setRecords:records agents:roots];
-}
+- (NSArray *)records { return _records; }
 @end
