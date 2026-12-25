@@ -135,7 +135,13 @@ Package {
             "IOServiceGetMatchingServices", "IORegistryEntryGetRegistryEntryID", "appendBytes:length:",
             "pu_gpu_id", "pu_gpu_cores", "pu_gpu_busy", "pu_gpu_renderer", "pu_gpu_tiler", "pu_gpu_memory",
             "pu_gpu_allocated", "pu_gpu_pid", "pu_gpu_start", "pu_gpu_rate", "pu_gpu_busiest",
-            "pu_gpu_device", "pu_gpu_process", "pu_read_graphics"
+            "pu_gpu_device", "pu_gpu_process", "pu_read_graphics",
+            "stat", "curl_easy_init", "curl_easy_cleanup", "curl_easy_setopt", "curl_easy_perform",
+            "curl_easy_getinfo", "fileSystemRepresentation", "stringByExpandingTildeInPath", "socketPath",
+            "systemUptime", "lengthOfBytesUsingEncoding:", "initWithReply:identifier:previous:",
+            "initWithRows:listed:", "pu_receive", "pu_init_container", "pu_guest_busy", "pu_guest_bytes",
+            "pu_init_containers", "pu_listed", "pu_docker_socket", "pu_read_docker", "pu_close_docker",
+            "pulse_socket_file", "dealloc", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

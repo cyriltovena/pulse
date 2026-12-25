@@ -65,3 +65,15 @@ _Static_assert(PROCESSOR_CPU_LOAD_INFO == 2 && CPU_STATE_MAX == 4 && CPU_STATE_U
 _Static_assert(HOST_VM_INFO64 == 4 && HOST_VM_INFO64_COUNT == 104, "Memory statistics");
 _Static_assert(CTL_NET == 4 && PF_LINK == 18 && NETLINK_GENERIC == 0 && IFMIB_IFALLDATA == 3 &&
                IFDATA_GENERAL == 1 && (IFF_UP | IFF_RUNNING) == 0x41, "Network interface query");
+
+#import <curl/curl.h>
+#import <sys/stat.h>
+#import <sys/param.h>
+_Static_assert(MAXCOMLEN == 16, "IOUserClient name bound");
+CHECK_LAYOUT(pulse_FileStatus, struct stat);
+CHECK_FIELD(pulse_FileStatus, mode, struct stat, st_mode);
+_Static_assert(S_IFMT == 0xf000 && S_IFSOCK == 0xc000, "Local socket");
+_Static_assert(CURLOPT_URL == 10002 && CURLOPT_TIMEOUT_MS == 155 && CURLOPT_WRITEDATA == 10001 &&
+               CURLINFO_RESPONSE_CODE == 2097154 && CURLOPT_UNIX_SOCKET_PATH == 10231 &&
+               CURLOPT_PROXY == 10004 && CURLOPT_NOSIGNAL == 99 && CURLOPT_WRITEFUNCTION == 20011 &&
+               CURLE_OK == 0, "Docker socket options");

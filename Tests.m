@@ -14,6 +14,23 @@
 #import <sys/wait.h>
 #import <unistd.h>
 #import "tests/SDK.h"
+#import <objc/runtime.h>
+
+// Blood registers its AppKit classes at startup. Derive test doubles from
+// those same classes so they exercise the production methods and layout.
+static Class testSubclass(NSString *parent, const char *name) {
+    Class base = NSClassFromString(parent);
+    assert(base);
+    Class cls = objc_allocateClassPair(base, name, 0);
+    assert(cls);
+    return cls;
+}
+static void overrideMethod(Class cls, const char *name, id block) {
+    SEL sel = sel_registerName(name);
+    Method method = class_getInstanceMethod(class_getSuperclass(cls), sel);
+    assert(method && class_addMethod(cls, sel, imp_implementationWithBlock(block), method_getTypeEncoding(method)));
+}
+#import "tests/Engine.h"
 
 __attribute__((constructor))
 static void registerClasses(void) {
@@ -97,7 +114,7 @@ static void testLogin(PUTestPulse *app) {
 
 static PUContainer *container(NSDictionary *stats, PUContainer *previous) {
     NSData *body = [NSJSONSerialization dataWithJSONObject:stats options:0 error:NULL];
-    return [[PUContainer alloc] initWithReply:body identifier:stats[@"id"] previous:previous];
+    return [[NSClassFromString(@"PUContainer") alloc] initWithReply:body identifier:stats[@"id"] previous:previous];
 }
 
 static void testContainers(void) {
@@ -111,7 +128,7 @@ static void testContainers(void) {
     assert(b.cpu == 150);
     NSData *body = [NSJSONSerialization dataWithJSONObject:stats options:0 error:NULL];
     stats[@"id"] = [NSString stringWithFormat:@"%064d", 2];
-    assert(![[PUContainer alloc] initWithReply:body identifier:stats[@"id"] previous:a]);
+    assert(![[NSClassFromString(@"PUContainer") alloc] initWithReply:body identifier:stats[@"id"] previous:a]);
     stats[@"memory_stats"] = NSNull.null;
     PUContainer *c = container(stats, a);
     assert(c && c.cpu < 0 && c.memory < 0);
@@ -799,7 +816,7 @@ static void testContainerOrder(void) {
         [boxes addObject:container(stats, base)];
     }
     PUFrame *f = frame(2, 1);
-    [f setDocker:[[PUDockerSample alloc] initWithRows:boxes listed:3]];
+    [f setDocker:[[NSClassFromString(@"PUDockerSample") alloc] initWithRows:boxes listed:3]];
     PUProcessTable *table = [[PUProcessTable alloc] initWithFrame:NSMakeRect(0, 0, 430, 165)];
     for (int key = 0; key < 4; key++) {
         BOOL memory = key >= 2, ascending = key % 2;
@@ -1332,6 +1349,7 @@ int main(int argc, char **argv) {
         testProcessList();
         testTimeline();
         testContainers();
+        testLocalEngine();
         testSocketLayout();
         testPorts();
         testTrafficClock();

@@ -18,6 +18,9 @@ priv extern service Runtime {
     fn register(cls: Object) = "objc_registerClassPair"
     fn associated(owner: Object, key: Selector) -> Option<Object> = "objc_getAssociatedObject"
     fn associate(owner: Object, key: Selector, value: Option<Object>, policy: u64) = "objc_setAssociatedObject"
+    @objc_super("dealloc") fn dealloc(obj: Object, cls: Object)
+    fn push() -> u64 = "objc_autoreleasePoolPush"
+    fn pop(pool: u64) = "objc_autoreleasePoolPop"
     fn retain(object: Object) -> Object = "objc_retain"
     fn release(object: Object) = "objc_release"
     fn autorelease(object: Object) -> Object = "objc_autorelease"
@@ -91,7 +94,7 @@ priv fn record_data<T>(this: Object) -> std.ffi.MutPtr<T> needs { Runtime, std.U
 }
 
 @export("pulse_register")
-pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler, History, Timeline, Status, Accelerator } {
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler, History, Timeline, Status, Accelerator, Docker } {
     register_search()
     register_heart()
     register_buttons()
@@ -105,6 +108,7 @@ pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Button
     register_timeline()
     register_status()
     register_graphics()
+    register_docker()
     true
 }
 
