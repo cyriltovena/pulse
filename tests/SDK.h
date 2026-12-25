@@ -96,3 +96,6 @@ _Static_assert(NSControlSizeSmall == 1 && NSFocusRingTypeNone == 1 && NSScroller
 _Static_assert(NSWindowOcclusionStateVisible == 2, "visible panel");
 _Static_assert(NSEventModifierFlagCommand == (1 << 20) && NSEventModifierFlagControl == (1 << 18) &&
                NSEventModifierFlagShift == (1 << 17), "key modifiers");
+_Static_assert(NSEventTypeKeyDown == 10 && NSEventTypeRightMouseUp == 4, "panel events");
+_Static_assert(NSVisualEffectMaterialHUDWindow == 13 && NSVisualEffectBlendingModeBehindWindow == 0 &&
+               NSVisualEffectStateActive == 1, "legacy panel surface");

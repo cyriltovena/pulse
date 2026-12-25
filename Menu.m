@@ -3,50 +3,7 @@
 #import <ServiceManagement/ServiceManagement.h>
 
 @interface PUPanel : NSPanel
-@property(nonatomic, weak) PUDashboard *dashboard;
-@end
-
-@implementation PUPanel
-- (void)setDashboard:(PUDashboard *)dashboard {
-    _dashboard = dashboard;
-    dashboard.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    self.appearance = dashboard.appearance;
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
-    if (@available(macOS 26.0, *)) {
-        NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:dashboard.bounds];
-        glass.cornerRadius = 22;
-        glass.contentView = dashboard;
-        self.contentView = glass;
-        return;
-    }
-#endif
-    NSVisualEffectView *backdrop = [[NSVisualEffectView alloc] initWithFrame:dashboard.bounds];
-    backdrop.material = NSVisualEffectMaterialHUDWindow;
-    backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    backdrop.state = NSVisualEffectStateActive;
-    backdrop.wantsLayer = YES;
-    backdrop.layer.cornerRadius = 22;
-    backdrop.layer.masksToBounds = YES;
-    [backdrop addSubview:dashboard];
-    self.contentView = backdrop;
-}
-- (BOOL)canBecomeKeyWindow { return YES; }
-- (void)orderOut:(id)sender {
-    [super orderOut:sender];
-    [_dashboard dismissInspection];
-}
-- (void)sendEvent:(NSEvent *)event {
-    if (event.type == NSEventTypeKeyDown) {
-        if ([_dashboard handleKey:event]) return;
-        if (event.keyCode == 53) { [self orderOut:nil]; return; }
-        if ((event.modifierFlags & NSEventModifierFlagCommand) &&
-            [event.charactersIgnoringModifiers isEqualToString:@"q"]) {
-            [NSApp terminate:nil];
-            return;
-        }
-    }
-    [super sendEvent:event];
-}
+- (void)setDashboard:(PUDashboard *)dashboard;
 @end
 
 @implementation Pulse {
@@ -173,7 +130,7 @@
     PUCheckAppKit();
 
     _dashboard = [[NSClassFromString(@"PUDashboard") alloc] initWithTimeline:_timeline];
-    _panel = [[PUPanel alloc] initWithContentRect:_dashboard.bounds
+    _panel = [[NSClassFromString(@"PUPanel") alloc] initWithContentRect:_dashboard.bounds
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:YES];
     _panel.colorSpace = NSColorSpace.sRGBColorSpace;
@@ -187,7 +144,7 @@
     _panel.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorFullScreenAuxiliary |
                                 NSWindowCollectionBehaviorMoveToActiveSpace;
     _panel.acceptsMouseMovedEvents = YES;
-    ((PUPanel *)_panel).dashboard = _dashboard;
+    [(PUPanel *)_panel setDashboard:_dashboard];
     [self startSampling];
     NSArray *args = NSProcessInfo.processInfo.arguments;
     _dashboard.pinned = [args containsObject:@"--pin"];

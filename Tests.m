@@ -1253,6 +1253,14 @@ static void testPanel(Pulse *app, BOOL images) {
     assert(app.panel.isVisible);
     [app.panel.contentView layoutSubtreeIfNeeded];
     assert(NSEqualSizes(view.bounds.size, app.panel.contentView.bounds.size));
+    assert(app.panel.canBecomeKeyWindow && [view isDescendantOf:app.panel.contentView]);
+    Class glass = NSClassFromString(@"NSGlassEffectView");
+    if (glass) assert([app.panel.contentView isKindOfClass:glass]);
+    else {
+        NSVisualEffectView *surface = (id)app.panel.contentView;
+        assert([surface isKindOfClass:NSVisualEffectView.class] && surface.material == NSVisualEffectMaterialHUDWindow);
+        assert(surface.layer.masksToBounds && surface.layer.cornerRadius == 22);
+    }
     if (images) {
         capture(view, @"live");
         capture(app.item.button, @"menubar");

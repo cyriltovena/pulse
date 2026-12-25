@@ -211,7 +211,10 @@ Package {
             "pu_change_filter", "pu_edit_filter", "pu_sort_header", "pu_handle_key",
             "isDrawingToScreen", "accessibilityDisplayShouldReduceTransparency",
             "accessibilityDisplayShouldIncreaseContrast", "drawFromCenter:radius:toCenter:radius:options:",
-            "attributedCPU", "total", "visible", "checked", "listed"
+            "attributedCPU", "total", "visible", "checked", "listed",
+            "NSPanel", "NSVisualEffectView", "objc_lookUpClass", "setContentView:", "setMaterial:",
+            "setBlendingMode:", "type", "handleKey:", "dismissInspection", "terminate:", "sendEvent:",
+            "pu_set_dashboard", "pu_order_out", "pu_send_event"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]
