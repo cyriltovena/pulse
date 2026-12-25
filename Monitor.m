@@ -340,7 +340,7 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
     }
     _attributedCPU = pulse_processes(previous, last.visible, rows, visible,
                                      elapsed, (uint32_t)NSProcessInfo.processInfo.processorCount);
-    _sockets = [[PUPortSample alloc] initWithRows:rows count:visible];
+    _sockets = [[NSClassFromString(@"PUPortSample") alloc] initWithRows:rows count:visible];
     _traffic = [reader read:rows count:visible wall:_sample.wall seconds:seconds];
     NSMutableArray *records = [NSMutableArray arrayWithCapacity:visible];
     j = 0;

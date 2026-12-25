@@ -156,6 +156,27 @@ static BOOL ownsPort(PUFrame *frame, uint16_t number, BOOL udp) {
 - (NSData *)processData;
 @end
 
+static void testSocketLayout(void) {
+    struct socket_fdinfo native = {};
+    native.psi.soi_family = AF_INET6;
+    native.psi.soi_protocol = IPPROTO_TCP;
+    native.psi.soi_kind = SOCKINFO_TCP;
+    native.psi.soi_proto.pri_tcp.tcpsi_state = TSI_S_LISTEN;
+    native.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport = htons(8765);
+    native.psi.soi_proto.pri_tcp.tcpsi_ini.insi_laddr.ina_6 = in6addr_loopback;
+    pulse_SocketInfo socket;
+    memcpy(&socket, &native, sizeof socket);
+    pulse_BoundPort port = pulse_bound_port(&socket, 23);
+    assert(port.number == 8765 && !port.udp && port.owner == 23 && port.binding == PULoopback);
+    socket.tcp_state = TSI_S_ESTABLISHED;
+    assert(!pulse_bound_port(&socket, 23).number);
+    socket.kind = SOCKINFO_IN;
+    socket.protocol = IPPROTO_UDP;
+    assert(pulse_bound_port(&socket, 23).udp);
+    socket.foreign_port = htons(53);
+    assert(!pulse_bound_port(&socket, 23).number);
+}
+
 static void testPorts(void) {
     uint16_t tcp, udp;
     int server = localSocket(SOCK_STREAM, &tcp);
@@ -1288,6 +1309,7 @@ int main(int argc, char **argv) {
         testProcessList();
         testTimeline();
         testContainers();
+        testSocketLayout();
         testPorts();
         testTrafficClock();
         testTraffic();

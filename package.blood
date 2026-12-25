@@ -107,7 +107,10 @@ Package {
             "mach_task_self_", "mach_port_deallocate", "getpid", "getuid", "proc_pidinfo",
             "proc_pid_rusage", "NSObject", "init", "task_name_for_pid", "task_info",
             "proc_signal_with_audittoken", "pu_init_process_target", "pu_stop_forced",
-            "pulse_target_matches"
+            "pulse_target_matches",
+            "clock_gettime_nsec_np", "proc_pidfdinfo", "NSMutableIndexSet", "indexSet", "addIndex:",
+            "containsIndex:", "pu_init_ports", "pu_checked", "pu_checked_owner", "pu_port_owner",
+            "pu_port_number", "pu_port_udp", "pu_port_binding", "pulse_bound_port"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

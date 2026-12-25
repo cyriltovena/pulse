@@ -1,0 +1,232 @@
+namespace pulse
+
+// Only these bytes of socket_fdinfo cross into the history. In particular
+// no descriptor, local address or remote endpoint survives the scan.
+@repr(C) @derive(Copy, Eq)
+pub struct BoundPort {
+    pub owner: u32
+    pub number: u16
+    pub udp: bool
+    pub binding: u8
+}
+
+// Fixed arm64 Darwin layout. The SDK assertions also check that the TCP
+// and UDP variants of soi_proto put the local address at the same offset.
+@repr(C)
+pub struct SocketInfo {
+    file: [u64; 22]
+    kind_flags: u32
+    pub protocol: i32
+    pub family: i32
+    buffers: [u32; 17]
+    pub kind: i32
+    reserved: u32
+    pub foreign_port: i32
+    pub local_port: u32
+    connection: [u64; 5]
+    pub address: [u8; 16]
+    options: [u64; 2]
+    pub tcp_state: i32
+    rest: [u32; 111]
+}
+
+@repr(C) @derive(Copy)
+priv struct FileDescriptor { fd: i32, kind: u32 }
+
+priv const IPV4: i32 = 2
+priv const IPV6: i32 = 30
+priv const UDP: i32 = 17
+priv const LOOPBACK: u8 = 0
+priv const ALL_IPS: u8 = 1
+priv const SPECIFIC: u8 = 2
+
+priv extern service Sockets {
+    fn now(clock: u32) -> u64 = "clock_gettime_nsec_np"
+    fn list(pid: i32, flavor: i32, arg: u64, @ptr mut files: [FileDescriptor], length: i32) -> i32 = "proc_pidinfo"
+    fn socket(pid: i32, fd: i32, flavor: i32, mut info: SocketInfo, length: i32) -> i32 = "proc_pidfdinfo"
+    @objc_class("NSMutableIndexSet") fn sets() -> Object
+    @objc("indexSet") fn indices(cls: Object) -> Object
+    @objc("addIndex:") fn insert(set: Object, index: u64)
+    @objc("containsIndex:") fn contains(set: Object, index: u64) -> bool
+    @c_symbol("pu_init_ports") fn init_ports() -> std.ffi.CFn<fn(Object, Selector, std.ffi.Ptr<Process>, u64) -> Option<Object>>
+    @c_symbol("pu_checked") fn checked() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_checked_owner") fn checked_owner() -> std.ffi.CFn<fn(Object, Selector, u64) -> bool>
+    @c_symbol("pu_port_owner") fn port_owner() -> std.ffi.CFn<fn(Object, Selector) -> u32>
+    @c_symbol("pu_port_number") fn port_number() -> std.ffi.CFn<fn(Object, Selector) -> u16>
+    @c_symbol("pu_port_udp") fn port_udp() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_port_binding") fn port_binding() -> std.ffi.CFn<fn(Object, Selector) -> u8>
+}
+
+priv fn register_ports() needs { Runtime, AppKit, Sockets } {
+    let port = Runtime.subclass(Runtime.object(), c"PUPort", 0)
+    add_storage<BoundPort>(port, c"_puPort")
+    method(port, c"ownerIndex", Sockets.port_owner().raw(), c"I@:")
+    method(port, c"number", Sockets.port_number().raw(), c"S@:")
+    method(port, c"udp", Sockets.port_udp().raw(), c"B@:")
+    method(port, c"binding", Sockets.port_binding().raw(), c"C@:")
+    Runtime.register(port)
+    let cls = Runtime.subclass(Runtime.object(), c"PUPortSample", 0)
+    method(cls, c"initWithRows:count:", Sockets.init_ports().raw(), c"@@:^{pulse_Process=IIQQQdII}Q")
+    method(cls, c"ports", Runtime.property().raw(), c"@@:")
+    method(cls, c"checked", Sockets.checked().raw(), c"Q@:")
+    method(cls, c"checkedOwnerAt:", Sockets.checked_owner().raw(), c"B@:Q")
+    Runtime.register(cls)
+}
+
+priv fn binding(address: [u8; 16], family: i32) -> u8 {
+    if family == IPV6 {
+        let local = true
+        for i in 0..10 { if address[i] != 0 { local = false } }
+        if !local { return SPECIFIC }
+        if address[10] == 0 && address[11] == 0 {
+            if address[12] != 0 || address[13] != 0 || address[14] != 0 { return SPECIFIC }
+            return if address[15] == 0 { ALL_IPS } else if address[15] == 1 { LOOPBACK } else { SPECIFIC }
+        }
+        if address[10] != 255 || address[11] != 255 { return SPECIFIC }
+    }
+    // Darwin places IPv4 and IPv4-mapped IPv6 in the last four octets.
+    if address[12] == 127 { return LOOPBACK }
+    if address[12] == 0 && address[13] == 0 && address[14] == 0 && address[15] == 0 { return ALL_IPS }
+    SPECIFIC
+}
+
+priv fn bound_port(socket: SocketInfo, owner: u32) -> BoundPort {
+    let tcp_listener = socket.kind == 2 && socket.tcp_state == 1
+    let udp = socket.kind == 1 && socket.protocol == UDP && socket.foreign_port == 0
+    let number = (socket.local_port & 0xffff).to_u16().swap_bytes()
+    if (socket.family != IPV4 && socket.family != IPV6) || (!tcp_listener && !udp) || number == 0 {
+        return BoundPort { owner, number: 0, udp: false, binding: SPECIFIC }
+    }
+    BoundPort { owner, number, udp, binding: binding(socket.address, socket.family) }
+}
+
+@export("pulse_bound_port")
+pub fn decode_port(socket: SocketInfo, owner: u32) -> BoundPort { bound_port(socket, owner) }
+
+priv fn empty_socket() -> SocketInfo {
+    SocketInfo { file: [0; 22], kind_flags: 0, protocol: 0, family: 0, buffers: [0; 17],
+                 kind: 0, reserved: 0, foreign_port: 0, local_port: 0, connection: [0; 5],
+                 address: [0; 16], options: [0; 2], tcp_state: 0, rest: [0; 111] }
+}
+
+priv fn file_buffer(n: u64) -> Vec<FileDescriptor> {
+    [FileDescriptor { fd: 0, kind: 0 } for _ in 0..n]
+}
+
+priv fn scan_files(pid: i32, mut files: Vec<FileDescriptor>) -> u64 needs { Sockets } {
+    let size = std.mem.size_of<FileDescriptor>()
+    while true {
+        let capacity = (files.len() * size).to_i32()
+        let n = Sockets.list(pid, 1, 0, mut files, capacity)
+        if n <= 0 { return 0 }
+        if n < capacity { return n.to_u64() / size }
+        if files.len() >= 65536 { return 0 }
+        files = file_buffer(files.len() * 2)
+    }
+    0
+}
+
+priv fn scan_ports(rows: std.ffi.Ptr<Process>, count: u64, checked: Object) -> Vec<BoundPort>
+        needs { Darwin, Sockets, std.Unsafe } {
+    let list: Vec<BoundPort> = []
+    let files = file_buffer(256)
+    let socket = empty_socket()
+    let size = std.mem.size_of<SocketInfo>().to_i32()
+    // CLOCK_UPTIME_RAW. Bound all socket work for a tick to 40 ms.
+    let deadline = Sockets.now(8) + 40000000
+    for i in 0..count {
+        if Sockets.now(8) >= deadline { break }
+        let row = rows.read_at(i)
+        let pid = row.pid.to_i32()
+        let n = scan_files(pid, mut files)
+        if n == 0 { continue }
+        let first = list.len()
+        let complete = true
+        for j in 0..n {
+            if files[j].kind != 2 { continue }
+            if Sockets.now(8) >= deadline { complete = false; break }
+            if Sockets.socket(pid, files[j].fd, 3, mut socket, size) != size {
+                complete = false
+                continue
+            }
+            let port = bound_port(socket, i.to_u32())
+            if port.number == 0 { continue }
+            let duplicate = for k in first..list.len() {
+                if list[k] == port { break true }
+            } else { false }
+            if !duplicate { list.push(port) }
+        }
+        if first < list.len() {
+            let valid = process_usage(pid) is .Some(usage) && usage.start == row.start
+            if !valid { list.truncate(first); continue }
+        }
+        if complete { Sockets.insert(checked, i) }
+    }
+    list
+}
+
+@c_fn("pu_init_ports")
+pub fn init_ports(this: Object, cmd: Selector, rows: std.ffi.Ptr<Process>, count: u64) -> Option<Object> {
+    provide { Runtime, AppKit, NS, Darwin, Sockets, std.Unsafe } {
+        let sample = Runtime.init(this, Runtime.named(c"PUPortSample")) ?? return .None
+        let checked = Sockets.indices(Sockets.sets())
+        let ports = array()
+        let cls = Runtime.named(c"PUPort")
+        for item in scan_ports(rows, count, checked) {
+            let port = Runtime.new(cls)
+            storage<BoundPort>(port, c"_puPort").write(item)
+            NS.add(ports, port)
+            Runtime.release(port)
+        }
+        keep(sample, c"ports", .Some(ports))
+        keep(sample, c"puCheckedOwners", .Some(checked))
+        .Some(sample)
+    }
+}
+
+@c_fn("pu_checked")
+pub fn checked(this: Object, cmd: Selector) -> u64 {
+    provide { NS, Runtime, AppKit } { NS.count(get(this, c"puCheckedOwners") ?? return 0) }
+}
+
+@c_fn("pu_checked_owner")
+pub fn checked_owner(this: Object, cmd: Selector, index: u64) -> bool {
+    provide { Sockets, Runtime, AppKit } {
+        Sockets.contains(get(this, c"puCheckedOwners") ?? return false, index)
+    }
+}
+
+@c_fn("pu_port_owner")
+pub fn port_owner(this: Object, cmd: Selector) -> u32 {
+    provide { Runtime, std.Unsafe } { storage<BoundPort>(this, c"_puPort").read().owner }
+}
+
+@c_fn("pu_port_number")
+pub fn port_number(this: Object, cmd: Selector) -> u16 {
+    provide { Runtime, std.Unsafe } { storage<BoundPort>(this, c"_puPort").read().number }
+}
+
+@c_fn("pu_port_udp")
+pub fn port_udp(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, std.Unsafe } { storage<BoundPort>(this, c"_puPort").read().udp }
+}
+
+@c_fn("pu_port_binding")
+pub fn port_binding(this: Object, cmd: Selector) -> u8 {
+    provide { Runtime, std.Unsafe } { storage<BoundPort>(this, c"_puPort").read().binding }
+}
+
+test "socket classification preserves loopback, wildcard, mapped and specific addresses" {
+    let ip: [u8; 16] = [0; 16]
+    assert binding(ip, IPV6) == ALL_IPS && binding(ip, IPV4) == ALL_IPS
+    ip[15] = 1
+    assert binding(ip, IPV6) == LOOPBACK && binding(ip, IPV4) == SPECIFIC
+    ip[10] = 255
+    ip[11] = 255
+    ip[12] = 127
+    assert binding(ip, IPV6) == LOOPBACK && binding(ip, IPV4) == LOOPBACK
+    ip[0] = 32
+    assert binding(ip, IPV6) == SPECIFIC
+    ip[12] = 192
+    assert binding(ip, IPV4) == SPECIFIC
+}

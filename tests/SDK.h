@@ -29,3 +29,20 @@ _Static_assert(PROC_PIDTBSDINFO == 3 && RUSAGE_INFO_V0 == 0, "Process info flavo
 _Static_assert(PROC_FLAG_SYSTEM == 1 && PROC_FLAG_INEXIT == 4, "Process exclusion flags");
 _Static_assert(TASK_AUDIT_TOKEN == 15 && TASK_AUDIT_TOKEN_COUNT == 8 && sizeof(audit_token_t) == 32, "Audit token");
 _Static_assert(ESRCH == 3 && SIGKILL == 9 && SIGTERM == 15, "Process signals");
+
+CHECK_LAYOUT(pulse_SocketInfo, struct socket_fdinfo);
+CHECK_FIELD(pulse_SocketInfo, protocol, struct socket_fdinfo, psi.soi_protocol);
+CHECK_FIELD(pulse_SocketInfo, family, struct socket_fdinfo, psi.soi_family);
+CHECK_FIELD(pulse_SocketInfo, kind, struct socket_fdinfo, psi.soi_kind);
+CHECK_FIELD(pulse_SocketInfo, foreign_port, struct socket_fdinfo, psi.soi_proto.pri_in.insi_fport);
+CHECK_FIELD(pulse_SocketInfo, local_port, struct socket_fdinfo, psi.soi_proto.pri_in.insi_lport);
+CHECK_FIELD(pulse_SocketInfo, local_port, struct socket_fdinfo, psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport);
+CHECK_FIELD(pulse_SocketInfo, address, struct socket_fdinfo, psi.soi_proto.pri_in.insi_laddr);
+CHECK_FIELD(pulse_SocketInfo, address, struct socket_fdinfo, psi.soi_proto.pri_tcp.tcpsi_ini.insi_laddr);
+CHECK_FIELD(pulse_SocketInfo, tcp_state, struct socket_fdinfo, psi.soi_proto.pri_tcp.tcpsi_state);
+
+_Static_assert(sizeof(struct proc_fdinfo) == 8 && offsetof(struct proc_fdinfo, proc_fdtype) == 4, "Descriptor");
+_Static_assert(CLOCK_UPTIME_RAW == 8 && PROC_PIDLISTFDS == 1 && PROX_FDTYPE_SOCKET == 2 &&
+               PROC_PIDFDSOCKETINFO == 3, "Descriptor query");
+_Static_assert(AF_INET == 2 && AF_INET6 == 30 && IPPROTO_UDP == 17 && SOCKINFO_IN == 1 &&
+               SOCKINFO_TCP == 2 && TSI_S_LISTEN == 1, "Socket protocol");

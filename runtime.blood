@@ -74,7 +74,7 @@ priv fn storage<T>(this: Object, name: std.ffi.CStr) -> std.ffi.MutPtr<T> needs 
 }
 
 @export("pulse_register")
-pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target } {
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets } {
     register_search()
     register_heart()
     register_buttons()
@@ -82,5 +82,6 @@ pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Button
     register_cores()
     register_devices()
     register_target()
+    register_ports()
     true
 }
