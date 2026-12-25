@@ -1562,21 +1562,13 @@ static void testPanel(Pulse *app, BOOL images) {
     puts("PASS  AppKit status item, peak, filters, metrics, hover, drag, keys, compact panel and pin");
 }
 
-static void runPanelTests(BOOL images, BOOL updates, BOOL live) {
+static void runPanelTests(BOOL images, void (^tests)(Pulse *)) {
     Pulse *app = testDelegate();
     NSApp.delegate = app;
     // Keep the main dispatch queue free for samples and URL session callbacks.
     [NSTimer scheduledTimerWithTimeInterval:images ? 32 : 2 repeats:NO block:^(NSTimer *timer) {
         (void)timer;
-        if (live) testLiveUpdates(app);
-        else if (updates) testUpdates(app, YES);
-        else {
-            testPanel(app, images);
-            testLogin(app);
-            testUpdates(app, images);
-            testDenseChart();
-            testCancellation(app);
-        }
+        tests(app);
         [NSApp terminate:nil];
     }];
     [NSApp run];
@@ -1592,10 +1584,15 @@ int main(int argc, char **argv) {
         }
         BOOL live = argc == 2 && !strcmp(argv[1], "--live-updates");
         BOOL updates = argc == 2 && !strcmp(argv[1], "--updates");
-        if (updates || live) {
+        NSString *quit = argc == 3 && !strcmp(argv[1], "--update-quit") ? @(argv[2]) : nil;
+        if (updates || live || quit) {
             [NSApplication sharedApplication];
             [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-            runPanelTests(NO, updates, live);
+            runPanelTests(NO, ^(Pulse *app) {
+                if (live) testLiveUpdates(app);
+                else if (updates) testUpdates(app, YES);
+                else testHomebrewQuit(app, quit);
+            });
             return 0;
         }
         BOOL images = argc > 1 && !strcmp(argv[1], "--capture");
@@ -1624,7 +1621,13 @@ int main(int argc, char **argv) {
         testTrafficGroups();
         testLiveRows();
         testScaleTransition();
-        runPanelTests(images, NO, NO);
+        runPanelTests(images, ^(Pulse *app) {
+            testPanel(app, images);
+            testLogin(app);
+            testUpdates(app, images);
+            testDenseChart();
+            testCancellation(app);
+        });
     }
     return 0;
 }

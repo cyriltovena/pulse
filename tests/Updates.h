@@ -36,12 +36,12 @@ static void installUpdateFixtures(Class cls) {
     });
 }
 
-typedef NS_ENUM(NSUInteger, PUProvider) { PUUnknown, PUUnavailable, PUPinned, PUHomebrew, PUDirect };
+typedef NS_ENUM(NSUInteger, PUProvider) { PUUnknown, PUUnavailable, PUPinned, PUHomebrew, PUDirect, PUInspectionFailed };
 typedef NS_ENUM(NSUInteger, PUOutcome) { PUSuccess, PUInstallFailure, PUSignatureFailure, PURestartFailure };
 
 static void fixture(Pulse *app, NSUInteger status, NSString *body, PUProvider source, PUOutcome result) {
     assert(NSThread.isMainThread);
-    assert(pulse_update_fixture(PURef(app), status, body.UTF8String, source, result, false));
+    assert(pulse_update_fixture(PURef(app), status, body.UTF8String, source, result, 0, false));
 }
 
 static id updateValue(id owner, const char *key) {
@@ -109,7 +109,7 @@ static void testLiveUpdates(Pulse *app) {
     capture(page, @"updates-live-available");
     NSString *tag = url.lastPathComponent;
     testVersion = [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : tag;
-    assert(pulse_update_fixture(PURef(app), 200, "", PUUnknown, PUSuccess, true));
+    assert(pulse_update_fixture(PURef(app), 200, "", PUUnknown, PUSuccess, 0, true));
     [button(page, @"Check again") performClick:nil];
     assert([updateResult(page) isEqual:notes] && [page.accessibilityValue isEqual:@"Pulse is up to date"]);
     assert([updateValue(page, "puLink") isEqual:url]);
@@ -152,24 +152,127 @@ static NSView *offer(Pulse *app, NSString *release, PUProvider provider, PUOutco
     return page;
 }
 
+// Each case gets its own test process. Only this process exits. Transfusion
+// simulates the install and helper, while AppKit delivers the final notification.
+static void testHomebrewQuit(Pulse *app, NSString *scenario) {
+    BOOL retry = [scenario isEqual:@"retry"];
+    BOOL cancel = [scenario isEqual:@"cancel"];
+    BOOL lateVeto = [scenario isEqual:@"inspect"];
+    BOOL failure = [scenario isEqual:@"failure"];
+    assert(retry || cancel || lateVeto || failure);
+    NSString *release = @"{\"tag_name\":\"v0.1.4\",\"draft\":false,\"prerelease\":false,\"body\":\"Fixture\"}";
+    NSView *page = offer(app, release, PUHomebrew, failure ? PURestartFailure : PUSuccess);
+    [button(page, @"Install update") performClick:nil];
+    tickUpdate(app);
+    NSButton *restart = button(page, @"Restart Pulse");
+    assert(restart.enabled && !checkTimer(app) && pulse_fixture_quit(PURef(app)) == pulse_FixtureQuit_Ready);
+
+    // Cancel once before AppKit asks, once after permission, and once when
+    // inspection begins between the click and the delegate's veto check.
+    __block unsigned attempts = 0;
+    Method terminate = class_getInstanceMethod(NSApp.class, @selector(terminate:));
+    IMP intercept = imp_implementationWithBlock(^(id self, id sender) {
+        assert(self == NSApp && sender == app);
+        attempts++;
+        if (attempts == 1) return;
+        if (attempts == 3) holdSample(app);
+        NSApplicationTerminateReply answer = [app applicationShouldTerminate:NSApp];
+        assert(answer == (attempts == 3 ? NSTerminateCancel : NSTerminateNow));
+    });
+    IMP original = method_setImplementation(terminate, intercept);
+    // A voluntary quit after AppKit accepted but cancelled must stay separate.
+    for (unsigned i = 1; i <= (cancel ? 2 : 3); i++) {
+        [restart performClick:nil];
+        assert(attempts == i && pulse_fixture_quit(PURef(app)) == pulse_FixtureQuit_Ready);
+        assert(!checkTimer(app) && [page.accessibilityValue isEqual:@"Update ready to restart"]);
+    }
+    method_setImplementation(terminate, original);
+    imp_removeBlock(intercept);
+    if (!cancel) {
+        assert(restart.hidden && app.dashboard.timeline.locked);
+        [app.dashboard goLive];
+        assert(openUpdates(app) == page && !restart.hidden);
+    }
+
+    __block BOOL observed = NO;
+    assert(atexit_b(^{ assert(observed); }) == 0);
+    pulse_FixtureQuit expected = retry ? pulse_FixtureQuit_Restarting :
+        failure ? pulse_FixtureQuit_RelaunchFailed : pulse_FixtureQuit_Ready;
+    SEL final = @selector(applicationWillTerminate:);
+    void (*willTerminate)(id, SEL, id) = (void *)[app methodForSelector:final];
+    overrideMethod(app.class, "applicationWillTerminate:", ^(Pulse *owner, NSNotification *note) {
+        assert(!observed && note.object == NSApp && [note.name isEqual:NSApplicationWillTerminateNotification]);
+        if (lateVeto) holdSample(owner);
+        willTerminate(owner, final, note);
+        assert(!owner.canRestartForUpdate && pulse_fixture_quit(PURef(owner)) == expected);
+        assert(!blood_last_trap_code());
+        observed = YES;
+        printf("PASS  Homebrew final AppKit quit, %s\n", scenario.UTF8String);
+    });
+    if (cancel) [NSApp terminate:nil];
+    else [restart performClick:nil];
+    assert(false && "AppKit did not terminate the disposable test host");
+}
+
+static void testOptOut(Pulse *app, NSString *release, BOOL images) {
+    NSView *page = offer(app, release, PUHomebrew, PUSuccess);
+    [updateValue(page, "puAutomatic") performClick:nil];
+    [button(page, @"Back to monitor") performClick:nil];
+    fixture(app, 200, release, PUHomebrew, PUSuccess);
+    tickUpdate(app); // First automatic poll. The response has not been consumed.
+    NSTimer *pending = checkTimer(app);
+    page = openUpdates(app);
+    assert(pending.valid && !button(page, @"Check again").enabled);
+    NSInteger off = [app.options indexOfItemWithTitle:@"Turn Off Automatic Updates"];
+    assert(off >= 0);
+    [app.options performActionForItemAtIndex:off];
+    assert(!pending.valid && !checkTimer(app) && !app.updatePreferences.automatic);
+    assert([page.accessibilityValue isEqual:@"Update check cancelled"] && !updateValue(page, "puLink"));
+    if (images) capture(page, @"updates-cancelled");
+    [app pollUpdates:pending];
+    assert(!checkTimer(app) && [updateValue(page, "puAction") isHidden]);
+    [button(page, @"Check again") performClick:nil];
+    tickUpdate(app);
+    assert(button(page, @"Install update").enabled);
+
+    // The same opt-out during a manual refresh must preserve that check.
+    [updateValue(page, "puAutomatic") performClick:nil];
+    [button(page, @"Check again") performClick:nil];
+    assert(checkTimer(app).valid && app.updatePreferences.automatic);
+    [app.options performActionForItemAtIndex:off];
+    assert(!app.updatePreferences.automatic && !checkTimer(app));
+    assert(button(page, @"Install update").enabled && updateValue(page, "puLink"));
+    [button(page, @"Back to monitor") performClick:nil];
+}
+
 static void testInstallFlow(Pulse *app, NSString *release, BOOL images) {
-    // All providers below use Updater.fixture. Observe the normal quit request
-    // without terminating the host or invoking a provider on the test machine.
-    __block unsigned quits = 0;
+    // Only the Homebrew restart test above may ask the host to quit.
     Method quit = class_getInstanceMethod(NSApp.class, @selector(terminate:));
     IMP intercept = imp_implementationWithBlock(^(id self, id sender) {
-        assert(self == NSApp && sender == app && [app applicationShouldTerminate:NSApp] == NSTerminateNow);
-        quits++;
+        (void)self;
+        (void)sender;
+        assert(false && "Unexpected quit during an update");
     });
     IMP original = method_setImplementation(quit, intercept);
-    for (PUProvider provider = PUUnknown; provider <= PUPinned; provider++) {
+    const PUProvider readOnly[] = {PUUnknown, PUUnavailable, PUPinned, PUInspectionFailed};
+    for (size_t i = 0; i < sizeof(readOnly) / sizeof(*readOnly); i++) {
+        PUProvider provider = readOnly[i];
         NSView *page = offer(app, release, provider, PUSuccess);
         [app installUpdate:updateValue(page, "puAction")];
-        assert(!checkTimer(app) && !quits);
+        assert(!checkTimer(app));
         if (images && provider == PUPinned) capture(page, @"updates-pinned");
+        if (provider == PUInspectionFailed) {
+            assert([updateValue(page, "puHint") isEqual:@"Couldn’t check Homebrew"]);
+            checkReleaseButton(button(page, @"View release on GitHub"), updateValue(page, "puLink"));
+            if (images) capture(page, @"updates-inspection-failed");
+        }
+        if (provider == PUUnavailable) {
+            assert([updateValue(page, "puHint") isEqual:@"No verified Homebrew update"]);
+        }
         [button(page, @"Back to monitor") performClick:nil];
     }
 
+    testOptOut(app, release, images);
     NSView *page = offer(app, release, PUHomebrew, PUSuccess);
     NSButton *install = button(page, @"Install update");
     NSButton *automatic = updateValue(page, "puAutomatic");
@@ -189,10 +292,10 @@ static void testInstallFlow(Pulse *app, NSString *release, BOOL images) {
     // at the click, and never reuse a stale prompt on another page.
     holdSample(app);
     [install performClick:nil];
-    assert(install.hidden && !checkTimer(app) && !quits);
+    assert(install.hidden && !checkTimer(app));
     [button(page, @"Back to monitor") performClick:nil];
     [app.dashboard goLive];
-    page = offer(app, release, PUHomebrew, PUSuccess);
+    page = offer(app, release, PUDirect, PUSuccess);
     [app installUpdate:install];
     assert(!checkTimer(app));
     [button(page, @"Install update") performClick:nil];
@@ -205,7 +308,7 @@ static void testInstallFlow(Pulse *app, NSString *release, BOOL images) {
     holdSample(app);
     PUFrame *held = app.dashboard.timeline.frame;
     tickUpdate(app);
-    assert(!quits && !checkTimer(app) && [app.options itemWithTitle:@"Update Ready to Restart…"]);
+    assert(!checkTimer(app) && [app.options itemWithTitle:@"Update Ready to Restart…"]);
     page = openUpdates(app);
     assert([page.accessibilityValue isEqual:@"Update ready to restart"]);
     assert([updateValue(page, "puAction") isHidden] && [app applicationShouldTerminate:NSApp] == NSTerminateCancel);
@@ -215,27 +318,27 @@ static void testInstallFlow(Pulse *app, NSString *release, BOOL images) {
     [app.dashboard goLive];
     page = openUpdates(app);
     NSButton *restart = button(page, @"Restart Pulse");
-    assert(!restart.hidden && restart.enabled && !quits);
+    assert(!restart.hidden && restart.enabled);
     assert([updateValue(page, "puHint") isEqual:@"Restart clears local history"]);
     if (images) capture(page, @"updates-restart");
     holdSample(app);
     [restart performClick:nil];
-    assert(!quits && restart.hidden);
+    assert(restart.hidden);
     [app.dashboard goLive];
     page = openUpdates(app);
     [button(page, @"Restart Pulse") performClick:nil];
-    assert(quits == 1 && [page.accessibilityValue isEqual:@"Restarting Pulse…"]);
+    assert([page.accessibilityValue isEqual:@"Restarting Pulse…"]);
     [app restartUpdate:restart];
-    assert(quits == 1);
+    assert(pulse_fixture_quit(PURef(app)) == pulse_FixtureQuit_Restarting);
     [button(page, @"Back to monitor") performClick:nil];
 
-    // Neither failed validation nor an unsuccessful helper start may quit.
+    // Neither failed validation nor a failed Sparkle handoff may quit.
     for (PUOutcome result = PUInstallFailure; result <= PURestartFailure; result++) {
-        page = offer(app, release, result == PUSignatureFailure ? PUDirect : PUHomebrew, result);
+        page = offer(app, release, result == PUInstallFailure ? PUHomebrew : PUDirect, result);
         [button(page, @"Install update") performClick:nil];
         tickUpdate(app);
         if (result == PURestartFailure) [button(page, @"Restart Pulse") performClick:nil];
-        assert([page.accessibilityValue hasPrefix:@"Couldn’t"] && !checkTimer(app) && quits == 1);
+        assert([page.accessibilityValue hasPrefix:@"Couldn’t"] && !checkTimer(app));
         assert([[updateValue(page, "puNotes") string] containsString:@"Smoother network history."]);
         assert([updateValue(page, "puAction") isHidden] && !button(page, @"View release on GitHub").hidden);
         assert([button(page, @"Check again").title isEqual:@"Retry"]);
@@ -279,14 +382,13 @@ static void testInstallFlow(Pulse *app, NSString *release, BOOL images) {
     assert(off >= 0 && ![app.options itemAtIndex:off].hidden);
     [app.options performActionForItemAtIndex:off];
     assert(!app.updatePreferences.automatic && [app.options itemAtIndex:off].hidden);
-    assert(checkTimer(app).valid && quits == 1);
+    assert(checkTimer(app).valid);
     tickUpdate(app);
-    tickUpdate(app);
-    assert(!checkTimer(app) && !updateValue(app.panel, "puUpdates") && quits == 1);
+    assert(!checkTimer(app) && !updateValue(app.panel, "puUpdates"));
     page = openUpdates(app);
     assert([updateValue(page, "puSource") isEqual:@"Direct download"]);
     [button(page, @"Restart Pulse") performClick:nil];
-    assert([page.accessibilityValue isEqual:@"Restarting Pulse…"] && quits == 1);
+    assert([page.accessibilityValue isEqual:@"Restarting Pulse…"]);
     holdSample(app);
     assert([app applicationShouldTerminate:NSApp] == NSTerminateCancel);
     [app.dashboard goLive];
@@ -298,7 +400,7 @@ static void testInstallFlow(Pulse *app, NSString *release, BOOL images) {
     fixture(app, 200, release, PUUnknown, PUSuccess);
     [app.panel orderOut:nil];
     assert(!blood_last_trap_code());
-    puts("PASS  Verified offers, opt-in, deferred install, progress, failure, retry and both restart handoffs");
+    puts("PASS  Verified offers, opt-out during automatic and manual checks, deferred install, retry and Sparkle veto");
 }
 
 static void testUpdates(Pulse *app, BOOL images) {
@@ -373,6 +475,11 @@ static void testUpdates(Pulse *app, BOOL images) {
         assert([message containsString:errors[code]] && button(page, @"View release on GitHub").hidden);
         if (images && !code.unsignedIntegerValue) capture(page, @"updates-offline");
     }
+    assert(pulse_update_fixture(PURef(app), 429, "", PUUnknown, PUSuccess, 300, false));
+    [button(page, @"Check again") performClick:nil];
+    assert([updateResult(page) containsString:@"5 minutes"] && !checkTimer(app));
+    assert([button(page, @"Check again").title isEqual:@"Retry"] && !updateValue(page, "puLink"));
+    if (images) capture(page, @"updates-rate-limit");
     NSString *paragraph = @"A longer change with a URL https://example.invalid/ and non-ASCII text — cœur. ";
     NSString *longText = [@"" stringByPaddingToLength:2400 withString:paragraph startingAtIndex:0];
     NSString *fixtureBody = [release stringByReplacingOccurrencesOfString:@"Smoother network history." withString:longText];

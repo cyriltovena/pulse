@@ -11,7 +11,7 @@ NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md thi
 CLANG = xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=15.0 -Ibuild
 LIBS = build/libpulse.dylib -Wl,-rpath,@loader_path -framework AppKit -framework IOKit -framework QuartzCore -framework ServiceManagement -lcurl
 
-.PHONY: all test test-updates run capture demo release
+.PHONY: all test test-updates test-update-quit run capture demo release
 all: $(BIN)
 
 # The test harness calls the same Blood classes through the native ABI.
@@ -53,14 +53,21 @@ demo: build/PulseTests
 	mkdir -p build/demo
 	PULSE_CAPTURE_DIR=build/demo build/PulseTests --demo
 
-test: all build/PulseTests
+test: all build/PulseTests test-update-quit
 	$(BLOOD) test
 	$(BIN) --version
 	$(BIN) --sample
 	build/PulseTests
 
+# AppKit exits each test host. All provider operations use offline fixtures.
+test-update-quit: build/PulseTests
+	build/PulseTests --update-quit retry
+	build/PulseTests --update-quit cancel
+	build/PulseTests --update-quit inspect
+	build/PulseTests --update-quit failure
+
 # Keep public HTTPS requests out of the default test suite.
-test-updates: build/PulseTests
+test-updates: build/PulseTests test-update-quit
 	mkdir -p build/updates
 	PULSE_CAPTURE_DIR=build/updates build/PulseTests --updates
 	PULSE_CAPTURE_DIR=build/updates build/PulseTests --live-updates

@@ -41,6 +41,9 @@ priv extern service Launcher {
     @objc("setAcceptsMouseMovedEvents:") fn moves(panel: Object, flag: bool)
     @objc("setDashboard:") fn dashboard(panel: Object, view: Object)
     @objc("currentEvent") fn current(app: Object) -> Option<Object>
+    @objc("object") fn sender(note: Object) -> Option<Object>
+    @objc("name") fn notification_name(note: Object) -> Object
+    @c_symbol("NSApplicationWillTerminateNotification") fn termination() -> std.ffi.Ptr<Object>
     @objc("pinned") fn pinned(view: Object) -> bool
     @objc("setPinned:") fn pin(view: Object, flag: bool)
     @objc("arguments") fn arguments(info: Object) -> Object
@@ -180,7 +183,16 @@ priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
 
 @c_fn("pu_will_terminate")
 priv fn will_terminate(this: Object, cmd: Selector, note: Option<Object>) {
-    provide { Runtime, Timer, AppKit, ReleaseCheck, transfusion.Native, std.Unsafe } {
+    provide { Runtime, Timer, AppKit, Application, Launcher, Updates, ReleaseCheck, transfusion.Native, std.Unsafe } {
+        if get(this, c"puInstalled") is .Some && take_quit(this) is .Some(quit) {
+            // Only this notification commits a Homebrew relaunch. Check the
+            // inspection before stop_sampling clears the active timer.
+            let final = quit.accepted && note is .Some(event) &&
+                Launcher.sender(event) is .Some(sender) && sender.raw == app().raw &&
+                AppKit.equal(Launcher.notification_name(event), Launcher.termination().read()) &&
+                Updates.may_restart(this)
+            let _ = quit.request.finish(final)
+        }
         stop_updates(this)
         stop_sampling(this)
     }
