@@ -1,7 +1,7 @@
 Package {
     name: "pulse"
     entry: "pulse.main"
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
     ffi: Ffi {
         symbols: [
             "pulse_append", "pulse_peak", "pulse_rank", "pulse_live", "pulse_resize", "pulse_inspect",
