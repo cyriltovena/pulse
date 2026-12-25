@@ -1,0 +1,342 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct Pair { primary: f64, secondary: f64 }
+
+@repr(C) @derive(Copy)
+priv struct InspectorState {
+    timeline: Object
+    back: Object
+    stop: Object
+    start: f64
+    end: f64
+    peak: Pair
+    gpu: bool
+    network: bool
+}
+
+priv extern service Inspector {
+    @objc("traffic") fn traffic(frame: Object) -> Option<Object>
+    @objc("ratesFor:") fn rates(traffic: Object, move target: Process) -> Traffic
+    @objc("timeFor:") fn gpu(graphics: Object, move target: Process) -> f64
+    @objc("portsFor:") fn ports(frame: Object, move target: Process) -> Object
+    @objc("checkedPortsFor:") fn checked(frame: Object, move target: Process) -> bool
+    @objc("childrenOf:") fn children(frame: Object, move target: Process) -> Object
+    @objc("usageMatching:") fn usage(frame: Object, move target: Process) -> Process
+    @c_symbol("pu_init_inspector") fn init_inspector() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
+    @c_symbol("pu_set_target") fn set_target() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_back_from_process") fn back_from_process() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_inspect_stop") fn inspect_stop() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_refresh_inspector") fn refresh_inspector() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_paint_inspector") fn paint_inspector() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+}
+
+priv fn register_inspector() needs { Runtime, AppKit, Inspector } {
+    let cls = Runtime.subclass(Runtime.view(), c"PUProcessView", 0)
+    add_storage<InspectorState>(cls, c"_puInspector")
+    add_storage<[Pair; 902]>(cls, c"_puSeries")
+    method(cls, c"initWithTimeline:", Inspector.init_inspector().raw(), c"@@:@")
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"targetProcess", Runtime.property().raw(), c"@@:")
+    method(cls, c"setTargetProcess:", Inspector.set_target().raw(), c"v@:@")
+    method(cls, c"back:", Inspector.back_from_process().raw(), c"v@:@")
+    method(cls, c"stop:", Inspector.inspect_stop().raw(), c"v@:@")
+    method(cls, c"refresh", Inspector.refresh_inspector().raw(), c"v@:")
+    method(cls, c"drawRect:", Inspector.paint_inspector().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(cls)
+}
+
+priv fn inspector(this: Object) -> std.ffi.MutPtr<InspectorState> needs { Runtime, std.Unsafe } {
+    storage<InspectorState>(this, c"_puInspector")
+}
+
+priv fn missing_pair() -> Pair { Pair { primary: -1.0, secondary: -1.0 } }
+
+@c_fn("pu_init_inspector")
+pub fn init_inspector(this: Object, cmd: Selector, timeline: Object) -> Option<Object> {
+    provide { Runtime, AppKit, Buttons, Control, Cores, std.Unsafe } {
+        let view = Buttons.init(this, Runtime.named(c"PUProcessView"), rect(0.0, 0.0, 430.0, 378.0)) ?? return .None
+        let back = button(view, rect(2.0, 4.0, 108.0, 27.0), c"Back to list", c"Back to list", c"back:")
+        Control.symbol(back, text(c"chevron.left"))
+        Control.tint(back, .Some(white()))
+        let stop = button(view, rect(352.0, 4.0, 75.0, 27.0), c"Stop", c"Stop", c"stop:")
+        Control.symbol(stop, text(c"stop.circle"))
+        Control.tint(stop, .Some(color(0xff9ca7)))
+        accessibility_group(view, text(c"Process details"))
+        keep(view, c"timeline", .Some(timeline))
+        inspector(view).write(InspectorState { timeline, back, stop, start: 0.0, end: -1.0,
+                                               peak: missing_pair(), gpu: false, network: false })
+        .Some(view)
+    }
+}
+
+@c_fn("pu_back_from_process")
+pub fn back_from_process(this: Object, cmd: Selector, sender: Option<Object>) {
+    provide { Runtime, Chart, Registry, View } {
+        if dashboard_for(this) is .Some(view) { View.inspect(view, .None) }
+    }
+}
+
+@c_fn("pu_inspect_stop")
+pub fn inspect_stop(this: Object, cmd: Selector, sender: Option<Object>) {
+    provide { Runtime, AppKit, Chart, Registry, View, Time, std.Unsafe } {
+        let state = inspector(this).read()
+        if View.hidden(state.stop) || Time.inspecting(state.timeline) { return }
+        let current = get(this, c"puCurrent") ?? return
+        if dashboard_for(this) is .Some(view) { View.review(view, current) }
+    }
+}
+
+@c_fn("pu_set_target")
+pub fn set_target(this: Object, cmd: Selector, target: Option<Object>) {
+    provide { Runtime, AppKit, std.Unsafe } {
+        keep(this, c"targetProcess", target)
+        keep(this, c"puCurrent", .None)
+        keep(this, c"puRelated", .None)
+        let data = inspector(this)
+        let state = data.read()
+        state.end = -1.0
+        data.write(state)
+    }
+}
+
+priv fn client_time(frame: Object, row: Process) -> f64 needs { Rows, Inspector } {
+    let graphics = Rows.graphics(frame) ?? return -1.0
+    Inspector.gpu(graphics, row)
+}
+
+priv fn client_rates(frame: Object, row: Process) -> Pair needs { Inspector } {
+    let sample = Inspector.traffic(frame) ?? return missing_pair()
+    let rates = Inspector.rates(sample, row)
+    if rates.pid == 0 { return missing_pair() }
+    Pair { primary: rates.down, secondary: rates.up }
+}
+
+priv fn process_levels(frame: Object, target: Process, network: bool, gpu: bool) -> Pair needs { Inspector, Rows } {
+    if network { return client_rates(frame, target) }
+    let row = Inspector.usage(frame, target)
+    if row.pid == 0 { return missing_pair() }
+    Pair { primary: row.cpu, secondary: if gpu { client_time(frame, row) } else { row.memory.to_f64() } }
+}
+
+// Reuse both traces while the cursor moves inside the same time range.
+// A process switch invalidates the cache even when the PID is reused.
+priv fn refresh_series(view: Object, mut state: InspectorState, target: Process, gpu: bool, network: bool)
+        needs { Runtime, Time, NS, Cores, Rows, Inspector, std.Unsafe } {
+    let start = Time.start(state.timeline)
+    let end = Time.end(state.timeline)
+    if state.end == end && state.start == start && state.gpu == gpu && state.network == network { return }
+    state.start = start
+    state.end = end
+    state.gpu = gpu
+    state.network = network
+    state.peak = missing_pair()
+    let history = Time.history(state.timeline)
+    let samples = Time.samples(history)
+    let series = storage<Pair>(view, c"_puSeries")
+    let n = NS.count(history)
+    assert n <= HISTORY_CAPACITY
+    for i in 0..n {
+        let time = samples.read_at(i).time
+        if time < start || time > end { continue }
+        let values = if Cores.frame(history, i) is .Some(frame) { process_levels(frame, target, network, gpu) }
+                     else { missing_pair() }
+        series.write_at(i, values)
+        state.peak.primary = std.num.max(state.peak.primary, values.primary)
+        state.peak.secondary = std.num.max(state.peak.secondary, values.secondary)
+    }
+}
+
+priv fn process_value(frame: Object, process: Object, count: u64, gpu: bool, network: bool) -> Object
+        needs { AppKit, NS, Inspector, Rows, Format, Collections } {
+    let row = Rows.usage(process)
+    if network {
+        let rates = client_rates(frame, row)
+        let related = if count == 0 && !Inspector.checked(frame, row) { text(c"Port data unavailable") }
+                      else { join([decimal(count), text(c" observed ports")]) }
+        return join([text(c"Down "), reading(NETWORK_KEY, rates.primary), text(c", up "),
+                     reading(NETWORK_KEY, rates.secondary), text(c", "), related])
+    }
+    let value = if gpu { gpu_label(client_time(frame, row)) } else { reading(MEMORY_KEY, row.memory.to_f64()) }
+    join([text(c"CPU "), share(row.cpu), text(if gpu { c", GPU time " } else { c", memory " }),
+          value, text(c", "), decimal(count), text(c" visible child processes")])
+}
+
+priv fn stop_label(name: Object, pid: u32) -> Object needs { NS, AppKit, Collections } {
+    join([text(c"Stop "), name, text(c" (PID "), decimal(pid.to_u64()), text(c")")])
+}
+
+priv fn process_title(item: Object) -> Object needs { NS, AppKit, Collections, Rows } {
+    join([Rows.name(item), text(c"  ·  PID "), decimal(Rows.usage(item).pid.to_u64())])
+}
+
+priv fn can_stop(row: Process) -> bool needs { Darwin } { row.pid > 1 && row.pid != Darwin.pid().to_u32() }
+
+@c_fn("pu_refresh_inspector")
+pub fn refresh_inspector(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, NS, Control, Time, Inspector, Darwin, Rows, Cores, Format, Collections, std.Unsafe } {
+        let target = get(this, c"targetProcess") ?? return
+        let row = Rows.usage(target)
+        let data = inspector(this)
+        let state = data.read()
+        let frame = Time.frame(state.timeline)
+        let network = Time.metric(state.timeline) == NETWORK_KEY
+        let gpu = Time.metric(state.timeline) == GPU_KEY
+        let current: Option<Object> = if frame is .Some(f) { Rows.process(f, row) } else { .None }
+        keep(this, c"puCurrent", current)
+        let active = current is .Some && !Time.inspecting(state.timeline) && can_stop(row)
+        AppKit.hidden(state.stop, !active)
+        let display = current ?? target
+        Control.label(state.stop, stop_label(Rows.name(display), row.pid))
+        Control.label(this, process_title(display))
+        let count: u64 = 0
+        if frame is .Some(f) && current is .Some(item) {
+            let related = if network { Inspector.ports(f, row) } else { Inspector.children(f, row) }
+            keep(this, c"puRelated", .Some(related))
+            count = NS.count(related)
+            Control.value(this, .Some(process_value(f, item, count, gpu, network)))
+        } else {
+            keep(this, c"puRelated", .None)
+            Control.value(this, .Some(text(c"Process not visible in this sample")))
+        }
+        Cores.resize(this, Size { width: 430.0, height: std.num.max(355.0, 310.0 + 27.0 * count.to_f64()) })
+        refresh_series(this, mut state, row, gpu, network)
+        data.write(state)
+        Control.invalidate(this, true)
+    }
+}
+
+priv fn process_reading(metric: u32, value: f64) -> Object needs { AppKit, Format } {
+    if metric == CPU_KEY { share(value) }
+    else if metric == GPU_KEY { gpu_label(value) }
+    else { reading(metric, value) }
+}
+
+priv fn draw_process_metric(state: InspectorState, series: std.ffi.Ptr<Pair>, first: bool, active: bool, x: f64)
+        needs { Runtime, AppKit, Time, NS, Control, Paint, Format, Filter, Collections, Path, Layer, CGContext, std.Unsafe } {
+    let metric = if state.network { NETWORK_KEY } else if first { CPU_KEY } else if state.gpu { GPU_KEY } else { MEMORY_KEY }
+    let peak = if first { state.peak.primary } else { state.peak.secondary }
+    let index = Time.index(state.timeline)
+    let value = if active && index < NS.count(Time.history(state.timeline)) {
+        let pair = series.read_at(index)
+        if first { pair.primary } else { pair.secondary }
+    } else { -1.0 }
+    let ink = accent(if state.network && !first { GPU_KEY } else { metric })
+    rounded(rect(x, 101.0, 208.0, 111.0), 12.0, Paint.alpha(ink, 0.090))
+    let label = if state.network { text(if first { c"Down" } else { c"Up" }) }
+                else if metric == GPU_KEY { text(c"GPU time") } else { metric_name(metric) }
+    let bold = Paint.semibold().read()
+    draw_text(label, rect(x + 11.0, 107.0, 64.0, 20.0), font(12.5, bold), ink, LEFT)
+    let scale = Filter.append(text(c"Peak "), process_reading(metric, peak))
+    draw_text(scale, rect(x + 70.0, 107.0, 126.0, 20.0), digits(11.5, Paint.medium().read()), color(0xc2bfcd), RIGHT)
+    draw_text(process_reading(metric, value), rect(x + 11.0, 128.0, 188.0, 28.0), digits(22.0, bold), white(), LEFT)
+    let high = std.num.max(if metric == MEMORY_KEY { 1048576.0 } else { 1.0 }, peak)
+    mini_trace(state.timeline, rect(x + 12.0, 168.0, 183.0, 31.0), ink, high, { i =>
+        let pair = series.read_at(i)
+        if first { pair.primary } else { pair.secondary }
+    })
+}
+
+priv fn draw_children(dirty: Rect, frame: Option<Object>, children: Object, active: bool, gpu: bool)
+        needs { Runtime, AppKit, Time, NS, Control, Paint, Format, Rows, Inspector, Collections, std.Unsafe } {
+    let dim = color(0xbab7c5)
+    let medium = Paint.medium().read()
+    draw_text(text(c"Child processes"), rect(5.0, 266.0, 166.0, 24.0), font(14.0, Paint.semibold().read()), white(), LEFT)
+    if NS.count(children) == 0 {
+        let status = text(if active { c"No visible children at this time" } else { c"Child process data unavailable" })
+        draw_text(status, rect(6.0, 299.0, 405.0, 24.0), font(12.0, medium), dim, LEFT)
+        return
+    }
+    let face = digits(12.0, medium)
+    draw_text(text(c"PID"), rect(187.0, 266.0, 58.0, 24.0), face, dim, RIGHT)
+    draw_text(text(c"CPU"), rect(253.0, 266.0, 69.0, 24.0), face, dim, RIGHT)
+    draw_text(text(if gpu { c"GPU time" } else { c"Memory" }), rect(332.0, 266.0, 91.0, 24.0), face, dim, RIGHT)
+    let accent_color = accent(if gpu { GPU_KEY } else { MEMORY_KEY })
+    for i in 0..NS.count(children) {
+        let y = 298.0 + i.to_f64() * 27.0
+        if !intersects(dirty, rect(0.0, y, 430.0, 25.0)) { continue }
+        let child = NS.at(children, i)
+        let row = Rows.usage(child)
+        draw_text(Rows.name(child), rect(6.0, y, 178.0, 25.0), font(13.0, medium), white(), LEFT)
+        draw_text(decimal(row.pid.to_u64()), rect(187.0, y, 58.0, 25.0), face, dim, RIGHT)
+        draw_text(share(row.cpu), rect(253.0, y, 69.0, 25.0), face, color(0xff8493), RIGHT)
+        let value = if gpu { gpu_label(if frame is .Some(f) { client_time(f, row) } else { -1.0 }) }
+                    else { reading(MEMORY_KEY, row.memory.to_f64()) }
+        draw_text(value, rect(332.0, y, 91.0, 25.0), face, accent_color, RIGHT)
+    }
+}
+
+priv fn draw_listeners(dirty: Rect, ports: Object, checked: bool)
+        needs { Runtime, AppKit, NS, Control, Paint, Rows, Collections, std.Unsafe } {
+    let dim = color(0xbab7c5)
+    let medium = Paint.medium().read()
+    let bold = Paint.semibold().read()
+    let title = text(if NS.count(ports) > 0 && !checked { c"Open ports  ·  Partial" } else { c"Open ports" })
+    draw_text(title, rect(5.0, 266.0, 300.0, 24.0), font(14.0, bold), white(), LEFT)
+    if NS.count(ports) == 0 {
+        let status = text(if checked { c"No visible listeners or bound UDP ports" } else { c"Port data unavailable" })
+        draw_text(status, rect(6.0, 299.0, 405.0, 24.0), font(12.0, medium), dim, LEFT)
+    }
+    for i in 0..NS.count(ports) {
+        let y = 298.0 + i.to_f64() * 27.0
+        if !intersects(dirty, rect(0.0, y, 430.0, 25.0)) { continue }
+        let port = NS.at(ports, i)
+        let label = join([port_type(port), text(c"  "), decimal(Rows.port(port).to_u64())])
+        draw_text(label, rect(7.0, y, 155.0, 25.0), digits(13.0, bold), accent(NETWORK_KEY), LEFT)
+        draw_text(port_scope(port), rect(170.0, y, 253.0, 25.0), font(13.0, medium), dim, RIGHT)
+    }
+}
+
+priv fn process_state(display: Object, active: bool) -> Object needs { AppKit, Rows, NS, Collections } {
+    let row = Rows.usage(display)
+    let pid = decimal(row.pid.to_u64())
+    if !active { return join([text(c"PID "), pid, text(c"  ·  Not visible in this sample")]) }
+    let agent = Rows.agent(display) ?? return join([text(c"PID "), pid])
+    if row.agent == row.pid { return join([text(c"PID "), pid, text(c"  ·  Agent")]) }
+    join([text(c"PID "), pid, text(c"  ·  via "), agent, text(c" (PID "), decimal(row.agent.to_u64()), text(c")")])
+}
+
+priv fn draw_process_heading(state: InspectorState, display: Object, frame: Option<Object>, active: bool)
+        needs { Runtime, AppKit, Time, NS, Control, Paint, Rows, Heart, Icons, Path, Format, View, Layer, Collections, std.Unsafe } {
+    let dim = color(0xbab7c5)
+    let medium = Paint.medium().read()
+    rounded(Layer.frame(state.back), 9.0, Paint.alpha(white(), 0.09))
+    if !View.hidden(state.stop) { rounded(Layer.frame(state.stop), 9.0, Paint.alpha(accent(CPU_KEY), 0.15)) }
+    let wall = if frame is .Some(point) { clock(Time.sample(point).wall) } else { text(c"No data") }
+    let ink = if Time.inspecting(state.timeline) { color(0xff8d9c) } else { dim }
+    draw_text(wall, rect(134.0, 5.0, 162.0, 25.0), digits(12.5, medium), ink, CENTER)
+    let tile = rect(4.0, 45.0, 39.0, 39.0)
+    if app_icon(Rows.bundle(display)) is .Some(icon) { draw_image(icon, tile) }
+    else {
+        rounded(tile, 10.0, Paint.alpha(accent(CPU_KEY), 0.13))
+        let symbol = if Rows.agent(display) is .Some { c"chevron.left.forwardslash.chevron.right" } else { c"terminal" }
+        draw_symbol(text(symbol), inset(tile, 8.0, 8.0), color(0xff8d9c))
+    }
+    draw_text(Rows.name(display), rect(54.0, 41.0, 372.0, 25.0), font(16.0, Paint.semibold().read()), white(), LEFT)
+    draw_text(process_state(display, active), rect(54.0, 66.0, 371.0, 22.0), digits(12.0, medium), dim, LEFT)
+    draw_text(text(c"Parent"), rect(6.0, 223.0, 80.0, 28.0), font(13.0, medium), dim, LEFT)
+    let parent = if active && View.parent(display) is .Some(p) { process_title(p) } else { text(c"—") }
+    draw_text(parent, rect(88.0, 223.0, 335.0, 28.0), font(13.0, medium), white(), RIGHT)
+    rounded(rect(5.0, 257.0, 420.0, 1.0), 0.5, Paint.alpha(white(), 0.11))
+}
+
+@c_fn("pu_paint_inspector")
+pub fn paint_inspector(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, Time, NS, Control, Paint, Format, Filter, Collections, Path, Layer, CGContext, Rows, Heart, Icons,
+              View, Inspector, std.Unsafe } {
+        let state = inspector(this).read()
+        let frame = Time.frame(state.timeline)
+        let current = get(this, c"puCurrent")
+        let display = current ?? (get(this, c"targetProcess") ?? return)
+        let active = current is .Some
+        let series = std.ffi.Ptr.as_const(storage<Pair>(this, c"_puSeries"))
+        draw_process_heading(state, display, frame, active)
+        draw_process_metric(state, series, true, active, 3.0)
+        draw_process_metric(state, series, false, active, 219.0)
+        let items = get(this, c"puRelated") ?? array()
+        if state.network {
+            let checked = active && frame is .Some(f) && Inspector.checked(f, Rows.usage(display))
+            draw_listeners(dirty, items, checked)
+        } else { draw_children(dirty, frame, items, active, state.gpu) }
+    }
+}

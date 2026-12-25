@@ -1,0 +1,97 @@
+namespace pulse
+
+priv extern service Status {
+    @objc_class("NSImageRep") fn rep() -> Object
+    @objc("setSize:") fn size(rep: Object, move value: Size)
+    @objc("setAlpha:") fn alpha(rep: Object, value: bool)
+    @objc("initWithSize:") fn image(obj: Object, move size: Size) -> Object
+    @objc("addRepresentation:") fn add(image: Object, rep: Object)
+    @objc("blackColor") fn black(cls: Object) -> Object
+    @c_symbol("pu_status_draw") fn draw() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_status_copy") fn copy() -> std.ffi.CFn<fn(Object, Selector, u64) -> Object>
+}
+
+priv fn register_status() needs { Runtime, AppKit, Status } {
+    let cls = Runtime.subclass(Status.rep(), c"PUStatusRep", 0)
+    add_storage<f64>(cls, c"_puHeartY")
+    method(cls, c"draw", Status.draw().raw(), c"B@:")
+    method(cls, c"copyWithZone:", Status.copy().raw(), c"@@:^{_NSZone=}")
+    Runtime.register(cls)
+}
+
+// The representation is immutable. It holds a short path, never a reference
+// to the live buffer. AppKit can draw it again after the next sample.
+@c_fn("pu_status_copy")
+pub fn copy_status(this: Object, cmd: Selector, zone: u64) -> Object {
+    provide { Runtime } { Runtime.retain(this) }
+}
+
+@c_fn("pu_status_draw")
+pub fn draw_status(this: Object, cmd: Selector) -> bool {
+    provide { AppKit, Runtime, Status, NS, Heart, Paint, Path, Control, CGContext, std.Unsafe } {
+        let line = get(this, c"puTrace") ?? return false
+        if Path.count(line) == 0 {
+            if heart_image() is .Some(image) { Heart.draw(image, rect(15.0, 3.0, 14.0, 14.0)) }
+            return true
+        }
+        // Match the flipped chart coordinates at rasterization time.
+        Path.save(Path.contexts())
+        let ctx = CGContext.context(CGContext.current(Path.contexts()))
+        CGContext.translate(ctx, 0.0, 20.0)
+        CGContext.scale(ctx, 1.0, -1.0)
+        stroke(line, 2.9, Paint.alpha(Status.black(Control.colors()), 0.3))
+        stroke(line, 1.65, accent(CPU_KEY))
+        Path.restore(Path.contexts())
+        let y = storage<f64>(this, c"_puHeartY").read()
+        if y >= 0.0 && heart_image() is .Some(image) {
+            draw_image(image, rect(31.0, y, 12.0, 12.0))
+        }
+        true
+    }
+}
+
+@export("pulse_status_trace")
+pub fn status_trace(move history: Object) -> Object {
+    provide { Runtime, AppKit, Status, Heart, Paint, Path, std.Unsafe } {
+        status_image(history)
+    }
+}
+
+priv fn status_image(history: Object) -> Object needs { Runtime, AppKit, Status, Heart, Paint, Path, std.Unsafe } {
+    let data = history_data(history).read()
+    let samples = readings(data)
+    let end = if data.count > 0 { samples.read_at(data.count - 1).time } else { 0.0 }
+    // Keep small variations readable. The label still reports the share
+    // of the entire machine, independent of the sparkline scale.
+    let first = data.count
+    let ceiling = 40.0
+    while first > 0 && samples.read_at(first - 1).time >= end - 22.0 {
+        first -= 1
+        let cpu = samples.read_at(first).cpu
+        if cpu > ceiling { ceiling = 20.0 * (cpu / 20.0).ceil() }
+    }
+    let line = path()
+    let previous = 0.0
+    let heart_y: f64 = -1.0
+    for i in first..data.count {
+        let s = samples.read_at(i)
+        if s.cpu < 0.0 { heart_y = -1.0; continue }
+        // NSImageRep draws in an unflipped coordinate system.
+        let y = 17.0 - s.cpu * 14.0 / ceiling
+        let p = pt(37.0 - (end - s.time) * 1.6, y)
+        if heart_y >= 0.0 && s.time - previous <= GAP_SECONDS { Path.line(line, p) }
+        else { Path.start(line, p) }
+        heart_y = 8.0 - std.num.min(8.0, std.num.max(0.0, y - 6.0)).round()
+        previous = s.time
+    }
+    let size = Size { width: 45.0, height: 20.0 }
+    let rep = Runtime.new(Runtime.named(c"PUStatusRep"))
+    Status.size(rep, size)
+    Status.alpha(rep, true)
+    storage<f64>(rep, c"_puHeartY").write(heart_y)
+    keep(rep, c"puTrace", .Some(line))
+    let image = Status.image(Runtime.alloc(Heart.images()), size)
+    Status.add(image, rep)
+    Runtime.release(rep)
+    Runtime.autorelease(image)
+}

@@ -1,0 +1,216 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct ReviewButtons { cancel: Object, quit: Object, force: Object }
+
+priv extern service Review {
+    @objc("setHasDestructiveAction:") fn destructive(button: Object, flag: bool)
+    @objc("initWithProcess:") fn target(obj: Object, process: Object) -> Option<Object>
+    @objc("stopForced:") fn stop(target: Object, force: bool) -> i32
+    @objc_class("NSError") fn errors() -> Object
+    @c_symbol("NSPOSIXErrorDomain") fn domain() -> std.ffi.Ptr<Object>
+    @objc("errorWithDomain:code:userInfo:") fn error(cls: Object, domain: Object, code: i64, info: Option<Object>) -> Object
+    @objc("localizedDescription") fn message(error: Object) -> Object
+    @c_symbol("pu_init_review") fn init_review() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> Option<Object>>
+    @c_symbol("pu_layout_review") fn layout_review() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_present_review") fn present_review() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_dismiss_review") fn dismiss_review() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_stop_process") fn stop_process() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_paint_review") fn paint_review() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+}
+
+priv fn register_review() needs { Runtime, AppKit, Review } {
+    let cls = Runtime.subclass(Runtime.view(), c"PUStopPanel", 0)
+    add_storage<ReviewButtons>(cls, c"_puButtons")
+    method(cls, c"initWithFrame:", Review.init_review().raw(), c"@@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"acceptsFirstMouse:", Runtime.accept().raw(), c"B@:@")
+    method(cls, c"acceptsFirstResponder", Runtime.yes().raw(), c"B@:")
+    method(cls, c"layout", Review.layout_review().raw(), c"v@:")
+    method(cls, c"present:", Review.present_review().raw(), c"v@:@")
+    method(cls, c"dismiss", Review.dismiss_review().raw(), c"v@:")
+    method(cls, c"stop:", Review.stop_process().raw(), c"v@:@")
+    method(cls, c"drawRect:", Review.paint_review().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(cls)
+}
+
+priv fn review_buttons(panel: Object) -> std.ffi.MutPtr<ReviewButtons> needs { Runtime, std.Unsafe } {
+    storage<ReviewButtons>(panel, c"_puButtons")
+}
+
+priv fn review_button(view: Object, label: std.ffi.CStr, action: std.ffi.CStr) -> Object needs { AppKit, Control } {
+    let control = button(view, rect(0.0, 0.0, 0.0, 0.0), label, label, action)
+    Control.tint(control, .Some(white()))
+    control
+}
+
+@c_fn("pu_init_review")
+pub fn init_review(this: Object, cmd: Selector, move box: Rect) -> Option<Object> {
+    provide { Runtime, AppKit, Buttons, View, Control, Cores, Review, std.Unsafe } {
+        let view = Buttons.init(this, Runtime.named(c"PUStopPanel"), box) ?? return .None
+        View.resize(view, WIDTH_SIZABLE | HEIGHT_SIZABLE)
+        AppKit.hidden(view, true)
+        let cancel = review_button(view, c"Cancel", c"dismiss")
+        let quit = review_button(view, c"Quit Process", c"stop:")
+        let force = review_button(view, c"Force Kill", c"stop:")
+        Review.destructive(force, true)
+        Control.help(quit, text(c"Ask only this process to exit (SIGTERM)"))
+        Control.help(force, text(c"Stop only this process immediately (SIGKILL)"))
+        review_buttons(view).write(ReviewButtons { cancel, quit, force })
+        accessibility_group(view, text(c"Stop process?"))
+        .Some(view)
+    }
+}
+
+priv fn review_top(bounds: Rect) -> f64 { std.num.min(369.0, bounds.height - 246.0) }
+
+priv fn review_card(bounds: Rect) -> Rect {
+    let height = if bounds.height >= 697.0 { 306.0 } else { 230.0 }
+    rect(26.0, ((review_top(bounds) + bounds.height - height) / 2.0).round(), 412.0, height)
+}
+
+@c_fn("pu_layout_review")
+pub fn layout_review(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, View, Control, Menu, std.Unsafe } {
+        View.layout(this, Runtime.named(c"PUStopPanel"))
+        let card = review_card(Menu.bounds(this))
+        let y = card.y + card.height - 53.0
+        let buttons = review_buttons(this).read()
+        let x = if get(this, c"puTarget") is .Some { 46.0 } else { 182.0 }
+        Control.frame(buttons.cancel, rect(x, y, 100.0, 33.0))
+        Control.frame(buttons.quit, rect(174.0, y, 122.0, 33.0))
+        Control.frame(buttons.force, rect(305.0, y, 113.0, 33.0))
+    }
+}
+
+priv fn update_review(view: Object, title: Object, detail: Object)
+        needs { Runtime, AppKit, View, Control, NS, Collections, Rows, Format, std.Unsafe } {
+    let process = get(view, c"puProcess") ?? return
+    let buttons = review_buttons(view).read()
+    let active = get(view, c"puTarget") is .Some
+    let label = text(if active { c"Cancel" } else { c"Done" })
+    AppKit.title(buttons.cancel, label)
+    Control.label(buttons.cancel, label)
+    AppKit.hidden(buttons.quit, !active)
+    AppKit.hidden(buttons.force, !active)
+    keep(view, c"puResult", .Some(title))
+    keep(view, c"puDetail", .Some(detail))
+    let row = Rows.usage(process)
+    Control.label(view, join([title, text(c"  "), Rows.name(process), text(c"  PID "), decimal(row.pid.to_u64()),
+                  text(c". CPU "), share(row.cpu), text(c", memory "), reading(MEMORY_KEY, row.memory.to_f64()), text(c". "), detail]))
+    View.relayout(view, true)
+    Control.invalidate(view, true)
+}
+
+@c_fn("pu_present_review")
+pub fn present_review(this: Object, cmd: Selector, process: Object) {
+    provide { Runtime, AppKit, View, Control, NS, Collections, Rows, Format, Review, Menu, std.Unsafe } {
+        keep(this, c"puProcess", .Some(process))
+        let target = Review.target(Runtime.alloc(Runtime.named(c"PUProcessTarget")), process)
+        keep(this, c"puTarget", target)
+        if target is .Some(item) {
+            Runtime.release(item)
+            update_review(this, text(c"Stop process?"), text(c"You can lose unsaved work."))
+        } else {
+            update_review(this, text(c"Process unavailable"), text(c"The process exited or macOS restricts access."))
+        }
+        AppKit.hidden(this, false)
+        focus(this)
+    }
+}
+
+@c_fn("pu_dismiss_review")
+pub fn dismiss_review(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, Chart, Registry, View, Menu } {
+        keep(this, c"puTarget", .None)
+        keep(this, c"puProcess", .None)
+        AppKit.hidden(this, true)
+        if dashboard_for(this) is .Some(view) {
+            focus(view)
+            Menu.live(View.timeline(view))
+            View.refresh(view, false)
+        }
+    }
+}
+
+@c_fn("pu_stop_process")
+pub fn stop_process(this: Object, cmd: Selector, sender: Object) {
+    provide { Runtime, AppKit, View, Control, NS, Collections, Rows, Format, Review, std.Unsafe } {
+        if View.hidden(this) { return }
+        let target = get(this, c"puTarget") ?? return
+        let buttons = review_buttons(this).read()
+        let force = sender.raw == buttons.force.raw
+        if !force && sender.raw != buttons.quit.raw { return }
+        let code = Review.stop(target, force)
+        keep(this, c"puTarget", .None)
+        if code != 0 {
+            let detail = if code == NO_PROCESS { text(c"The process exited or its identity changed.") }
+                         else { Review.message(Review.error(Review.errors(), Review.domain().read(), code.to_i64(), .None)) }
+            update_review(this, text(c"Could not stop process"), detail)
+        } else if force {
+            update_review(this, text(c"Kill signal sent"), text(c"Pulse sent SIGKILL to this process only."))
+        } else {
+            update_review(this, text(c"Quit requested"), text(c"The process can take time to exit or ignore the request."))
+        }
+    }
+}
+
+priv fn parent_description(process: Object) -> Object needs { AppKit, NS, View, Rows, Collections } {
+    let parent = View.parent(process) ?? return text(c"No visible parent")
+    join([text(c"Parent  ·  "), Rows.name(parent), text(c"  (PID "), decimal(Rows.usage(parent).pid.to_u64()), text(c")")])
+}
+
+priv fn review_values(y: f64, row: Process)
+        needs { Runtime, AppKit, Control, Filter, Format, Paint, Collections, std.Unsafe } {
+    for metric in [CPU_KEY, MEMORY_KEY] {
+        let x = if metric == CPU_KEY { 46.0 } else { 237.0 }
+        let ink = accent(metric)
+        let value = if metric == CPU_KEY { share(row.cpu) } else { reading(metric, row.memory.to_f64()) }
+        rounded(rect(x, y + 110.0, 181.0, 63.0), 11.0, Paint.alpha(ink, 0.10))
+        let title = Filter.append(metric_name(metric), text(c" at selection"))
+        draw_text(title, rect(x + 12.0, y + 114.0, 158.0, 22.0), font(12.0, Paint.medium().read()), ink, LEFT)
+        draw_text(value, rect(x + 12.0, y + 136.0, 158.0, 29.0), digits(20.0, Paint.semibold().read()), white(), LEFT)
+    }
+}
+
+@c_fn("pu_paint_review")
+pub fn paint_review(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, View, Control, Filter, Format, Paint, Collections, NS, Heart, Layer, Path, Menu, Rows, std.Unsafe } {
+        let process = get(this, c"puProcess") ?? return
+        let row = Rows.usage(process)
+        let title = get(this, c"puResult") ?? return
+        let detail = get(this, c"puDetail") ?? return
+        let active = get(this, c"puTarget") is .Some
+        let buttons = review_buttons(this).read()
+        let bounds = Menu.bounds(this)
+        let card = review_card(bounds)
+        let top = review_top(bounds)
+        // Keep the sample above the review card readable.
+        Path.clip_rect(rect(0.5, top, bounds.width - 1.0, bounds.height - top - 0.5))
+        rounded(inset(bounds, 0.5, 0.5), 22.0, color(0x1c1922))
+        rounded(rect(20.0, top, 424.0, 1.0), 0.5, Paint.alpha(white(), 0.18))
+        let y = card.y
+        let dim = color(0xc9c5d0)
+        let bold = Paint.semibold().read()
+        let medium = Paint.medium().read()
+        draw_symbol(text(if active { c"stop.circle" } else { c"info.circle" }), rect(46.0, y + 20.0, 25.0, 25.0), accent(CPU_KEY))
+        draw_text(title, rect(81.0, y + 16.0, 334.0, 32.0), font(19.0, bold), white(), LEFT)
+        draw_text(Rows.name(process), rect(46.0, y + 54.0, 276.0, 24.0), font(15.0, bold), white(), LEFT)
+        let pid = join([text(c"PID "), decimal(row.pid.to_u64())])
+        draw_text(pid, rect(319.0, y + 54.0, 98.0, 24.0), digits(13.0, medium), dim, RIGHT)
+        draw_text(parent_description(process), rect(46.0, y + 78.0, 372.0, 22.0), font(12.0, medium), dim, LEFT)
+        if card.height > 230.0 {
+            review_values(y, row)
+            y += 76.0
+        }
+        if active {
+            draw_text(text(c"Quit asks it to exit. Force Kill stops it immediately."), rect(46.0, y + 111.0, 372.0, 23.0),
+                      font(13.0, medium), white(), LEFT)
+            rounded(Layer.frame(buttons.quit), 9.0, color(0x524b5b))
+            rounded(Layer.frame(buttons.force), 9.0, color(0xcb2744))
+        }
+        draw_text(detail, rect(46.0, y + (if active { 134.0 } else { 116.0 }), 372.0, 22.0),
+                  font(13.0, medium), if active { color(0xff9aa7) } else { dim }, LEFT)
+        rounded(Layer.frame(buttons.cancel), 9.0, color(0x413b46))
+    }
+}

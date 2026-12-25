@@ -1,0 +1,142 @@
+namespace pulse
+
+priv extern service Heart {
+    @objc_class("NSBundle") fn bundles() -> Object
+    @objc("mainBundle") fn bundle(cls: Object) -> Object
+    @objc("URLForResource:withExtension:") fn resource(bundle: Object, name: Object, ext: Object) -> Option<Object>
+    @objc("dataWithContentsOfURL:") fn load(cls: Object, url: Object) -> Option<Object>
+    @objc_class("NSBitmapImageRep") fn bitmaps() -> Object
+    @objc("initWithData:") fn bitmap(rep: Object, data: Object) -> Option<Object>
+    @objc("pixelsWide") fn width(rep: Object) -> i64
+    @objc("pixelsHigh") fn height(rep: Object) -> i64
+    @objc("CGImage") fn cg_image(rep: Object) -> Option<Object>
+    fn crop(image: Object, move box: Rect) -> Option<Object> = "CGImageCreateWithImageInRect"
+    fn free(image: Object) = "CGImageRelease"
+    @objc_class("NSImage") fn images() -> Object
+    @objc("initWithCGImage:size:") fn image(obj: Object, bitmap: Object, move size: Size) -> Object
+    @objc("drawInRect:") fn draw(image: Object, move box: Rect)
+    @objc("numberWithDouble:") fn real(cls: Object, value: f64) -> Object
+    @objc_class("CALayer") fn layers() -> Object
+    @objc("layer") fn create_layer(cls: Object) -> Object
+    @objc("layer") fn layer(obj: Object) -> Option<Object>
+    @objc("setContents:") fn set_contents(layer: Object, image: Option<Object>)
+    @objc("contents") fn contents(layer: Object) -> Option<Object>
+    @objc("removeAllAnimations") fn clear(layer: Object)
+    @objc_class("CAKeyframeAnimation") fn keyframes() -> Object
+    @objc("animationWithKeyPath:") fn animation(cls: Object, path: Object) -> Object
+    @objc("setCalculationMode:") fn mode(animation: Object, mode: Object)
+    @objc("setValues:") fn values(animation: Object, values: Object)
+    @objc("setDuration:") fn duration(animation: Object, time: f64)
+    @objc("addAnimation:forKey:") fn add(layer: Object, animation: Object, key: Object)
+    @c_symbol("kCAAnimationDiscrete") fn discrete() -> std.ffi.Ptr<Object>
+    fn round(value: f64) -> i64 = "lround"
+    @c_symbol("pu_backing_layer") fn backing() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+    @c_symbol("pu_update_heart") fn update() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_draw_heart") fn paint() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+    @c_symbol("pu_beat") fn beat() -> std.ffi.CFn<fn(Object, Selector, f64) -> ()>
+}
+
+priv fn register_heart() needs { Runtime, AppKit, Heart } {
+    let cls = Runtime.subclass(Runtime.view(), c"PUHeart", 0)
+    method(cls, c"makeBackingLayer", Heart.backing().raw(), c"@@:")
+    method(cls, c"wantsUpdateLayer", Runtime.yes().raw(), c"B@:")
+    method(cls, c"updateLayer", Heart.update().raw(), c"v@:")
+    method(cls, c"drawRect:", Heart.paint().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    method(cls, c"beat:", Heart.beat().raw(), c"v@:d")
+    Runtime.register(cls)
+}
+
+priv fn heart_frames() -> Option<Object> needs { Runtime, AppKit, Heart, NS } {
+    let bundle = Heart.bundle(Heart.bundles())
+    if get(bundle, c"puHeartFrames") is .Some(frames) { return .Some(frames) }
+    let url = Heart.resource(bundle, text(c"Pulse-heart"), text(c"png")) ?? return .None
+    let bytes = Heart.load(NS.data(), url) ?? return .None
+    let strip = Heart.bitmap(Runtime.alloc(Heart.bitmaps()), bytes) ?? return .None
+    defer Runtime.release(strip)
+    let bitmap = Heart.cg_image(strip) ?? return .None
+    let size = Heart.height(strip)
+    let width = Heart.width(strip)
+    if size <= 0 || width < size || width % size != 0 { return .None }
+    let frames = array()
+    let side = size.to_f64()
+    let x = 0.0
+    while x < width.to_f64() {
+        let frame = Heart.crop(bitmap, rect(x, 0.0, side, side)) ?? return .None
+        NS.add(frames, frame)
+        Heart.free(frame)
+        x += side
+    }
+    keep(bundle, c"puHeartFrames", .Some(frames))
+    .Some(frames)
+}
+
+priv fn resting_heart() -> Option<Object> needs { Runtime, AppKit, Heart, NS } {
+    let frames = heart_frames() ?? return .None
+    .Some(NS.at(frames, 0))
+}
+
+@export("pulse_heart_image")
+pub fn heart_image() -> Option<Object> needs { Runtime, AppKit, Heart, NS } {
+    let bundle = Heart.bundle(Heart.bundles())
+    if get(bundle, c"puHeartImage") is .Some(image) { return .Some(image) }
+    let frame = resting_heart() ?? return .None
+    let image = Heart.image(Runtime.alloc(Heart.images()), frame, Size { width: 36.0, height: 36.0 })
+    keep(bundle, c"puHeartImage", .Some(image))
+    Runtime.release(image)
+    .Some(image)
+}
+
+// Use a plain backing layer so Core Animation can present a different
+// surface at each phase without waking the app on every display refresh.
+@c_fn("pu_backing_layer")
+pub fn heart_layer(this: Object, cmd: Selector) -> Object {
+    provide { Runtime, AppKit, Heart, NS } {
+        let layer = Heart.create_layer(Heart.layers())
+        Heart.set_contents(layer, resting_heart())
+        layer
+    }
+}
+
+@c_fn("pu_update_heart")
+pub fn update_heart(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, Heart, NS } {
+        if Heart.layer(this) is .Some(layer) { Heart.set_contents(layer, resting_heart()) }
+    }
+}
+
+@c_fn("pu_draw_heart")
+pub fn draw_heart(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, Heart, NS, Menu } {
+        if heart_image() is .Some(image) { Heart.draw(image, Menu.bounds(this)) }
+    }
+}
+
+@c_fn("pu_beat")
+pub fn pulse_heart(this: Object, cmd: Selector, strength: f64) {
+    provide { Runtime, AppKit, Heart, NS, std.Unsafe } {
+        let layer = Heart.layer(this) ?? return
+        Heart.clear(layer)
+        let frames = heart_frames() ?? return
+        if Heart.contents(layer) is .None { Heart.set_contents(layer, .Some(NS.at(frames, 0))) }
+        if strength <= 0.0 { return }
+        let images = array()
+        let scales = array()
+        let phases: [f64; 31] = [0.0; 31]
+        beat(strength, mut phases)
+        let last = (NS.count(frames) - 1).to_f64()
+        for pump in phases {
+            let phase = Heart.round(std.num.min(1.0, pump) * last)
+            NS.add(images, NS.at(frames, phase.to_u64()))
+            NS.add(scales, Heart.real(NS.numbers(), 1.0 + 0.16 * pump))
+        }
+        let surface = Heart.animation(Heart.keyframes(), text(c"contents"))
+        Heart.mode(surface, Heart.discrete().read())
+        Heart.values(surface, images)
+        Heart.duration(surface, 0.72)
+        Heart.add(layer, surface, text(c"contraction"))
+        let scale = Heart.animation(Heart.keyframes(), text(c"transform.scale"))
+        Heart.values(scale, scales)
+        Heart.duration(scale, 0.72)
+        Heart.add(layer, scale, text(c"beat"))
+    }
+}

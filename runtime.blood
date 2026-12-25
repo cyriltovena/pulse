@@ -1,0 +1,143 @@
+namespace pulse
+
+// AppKit calls these implementations through the Objective-C runtime. The
+// method encodings below describe the arm64 ABI, including self and _cmd.
+priv extern service Runtime {
+    @objc_class("NSObject") fn object() -> Object
+    @objc_super("init") fn init(obj: Object, cls: Object) -> Option<Object>
+    fn proto(name: std.ffi.CStr) -> Object = "objc_getProtocol"
+    fn conform(cls: Object, proto: Object) -> bool = "class_addProtocol"
+    fn named(name: std.ffi.CStr) -> Object = "objc_getClass"
+    fn class_of(instance: Object) -> Object = "object_getClass"
+    fn add_ivar(cls: Object, name: std.ffi.CStr, bytes: u64, align: u8, encoding: std.ffi.CStr) -> bool = "class_addIvar"
+    fn ivar(cls: Object, name: std.ffi.CStr) -> Object = "class_getInstanceVariable"
+    fn size(cls: Object) -> u64 = "class_getInstanceSize"
+    fn offset(ivar: Object) -> i64 = "ivar_getOffset"
+    fn subclass(parent: Object, name: std.ffi.CStr, extra: u64) -> Object = "objc_allocateClassPair"
+    fn method(cls: Object, sel: Selector, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn register(cls: Object) = "objc_registerClassPair"
+    fn associated(owner: Object, key: Selector) -> Option<Object> = "objc_getAssociatedObject"
+    fn associate(owner: Object, key: Selector, value: Option<Object>, policy: u64) = "objc_setAssociatedObject"
+    @objc_super("dealloc") fn dealloc(obj: Object, cls: Object)
+    fn push() -> u64 = "objc_autoreleasePoolPush"
+    fn pop(pool: u64) = "objc_autoreleasePoolPop"
+    fn retain(object: Object) -> Object = "objc_retain"
+    fn release(object: Object) = "objc_release"
+    fn autorelease(object: Object) -> Object = "objc_autorelease"
+    @objc_class("NSView") fn view() -> Object
+    @objc("alloc") fn alloc(cls: Object) -> Object
+    @objc("new") fn new(cls: Object) -> Object
+    @c_symbol("pu_property") fn property() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_accept") fn accept() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> bool>
+    @c_symbol("pu_set_timeline") fn set_timeline() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_true") fn yes() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+}
+
+@c_fn("pu_true")
+pub fn always_yes(this: Object, cmd: Selector) -> bool { true }
+
+priv fn method(cls: Object, name: std.ffi.CStr, implementation: u64, types: std.ffi.CStr) needs { Runtime, AppKit } {
+    let installed = Runtime.method(cls, AppKit.selector(name), implementation, types)
+    assert installed
+}
+
+// Keys are unique Pulse selectors. The owner retains each value until
+// replacement or destruction (OBJC_ASSOCIATION_RETAIN_NONATOMIC).
+priv fn get(owner: Object, key: std.ffi.CStr) -> Option<Object> needs { Runtime, AppKit } {
+    Runtime.associated(owner, AppKit.selector(key))
+}
+
+priv fn keep(owner: Object, key: std.ffi.CStr, value: Option<Object>) needs { Runtime, AppKit } {
+    Runtime.associate(owner, AppKit.selector(key), value, 1)
+}
+
+@c_fn("pu_accept")
+pub fn accept_event(this: Object, cmd: Selector, event: Option<Object>) -> bool { true }
+
+@c_fn("pu_property")
+pub fn property(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime } { Runtime.associated(this, cmd) }
+}
+
+@c_fn("pu_set_timeline")
+pub fn set_timeline(this: Object, cmd: Selector, timeline: Object) {
+    provide { Runtime, AppKit } { keep(this, c"timeline", .Some(timeline)) }
+}
+
+priv fn timeline_property(cls: Object) needs { Runtime, AppKit } {
+    method(cls, c"timeline", Runtime.property().raw(), c"@@:")
+    method(cls, c"setTimeline:", Runtime.set_timeline().raw(), c"v@:@")
+}
+
+// The runtime zeroes this private storage and aligns it to eight bytes.
+// Store only flat scalar state. AppKit and the associations own all objects.
+priv fn add_storage<T>(cls: Object, name: std.ffi.CStr) needs { Runtime } {
+    let ok = Runtime.add_ivar(cls, name, std.mem.size_of<T>(), 3, c"?")
+    assert ok
+}
+
+priv fn storage<T>(this: Object, name: std.ffi.CStr) -> std.ffi.MutPtr<T> needs { Runtime, std.Unsafe } {
+    let ivar = Runtime.ivar(Runtime.class_of(this), name)
+    std.ffi.MutPtr.from_raw<T>(this.raw + Runtime.offset(ivar).to_u64())
+}
+
+// These classes derive directly from NSObject. Their first ivar starts
+// after the aligned superclass. Check the layout once at registration
+// instead of searching for its name on every read of a sample or cursor.
+priv fn register_record(cls: Object, first: std.ffi.CStr) needs { Runtime } {
+    Runtime.register(cls)
+    assert Runtime.offset(Runtime.ivar(cls, first)).to_u64() == Runtime.size(Runtime.object())
+}
+
+priv fn record_data<T>(this: Object) -> std.ffi.MutPtr<T> needs { Runtime, std.Unsafe } {
+    std.ffi.MutPtr.from_raw<T>(this.raw + Runtime.size(Runtime.object()))
+}
+
+@export("pulse_register")
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler, History, Timeline, Status, Accelerator, Docker, Nettop, RankingView, Identity, Frame, Review, Inspector, Cells, Table, Dashboard, Navigation, Panel, Launcher } {
+    register_search()
+    register_heart()
+    register_buttons()
+    register_chart()
+    register_cores()
+    register_devices()
+    register_target()
+    register_ports()
+    register_sampler()
+    register_history()
+    register_timeline()
+    register_status()
+    register_graphics()
+    register_docker()
+    register_traffic()
+    register_ranking()
+    register_identity()
+    register_frame()
+    register_review()
+    register_inspector()
+    register_cells()
+    register_table()
+    register_dashboard()
+    register_panel()
+    register_application()
+    true
+}
+
+priv fn conform(cls: Object, name: std.ffi.CStr) needs { Runtime } {
+    let added = Runtime.conform(cls, Runtime.proto(name))
+    assert added
+}
+
+// Inline records need nullable handles without an extra allocation for
+// each observation. Pair every owned handle with release_object in dealloc.
+priv fn optional(handle: Object) -> Option<Object> {
+    if handle.raw == 0 { .None } else { .Some(handle) }
+}
+
+priv fn owned(value: Option<Object>) -> Object needs { Runtime } {
+    if value is .Some(obj) { Runtime.retain(obj) } else { Object { raw: 0 } }
+}
+
+priv fn release_object(handle: Object) needs { Runtime } {
+    if handle.raw != 0 { Runtime.release(handle) }
+}

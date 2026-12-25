@@ -1,0 +1,291 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct TableState {
+    list: Object
+    data: Object
+    count: u64
+    maximum: f64
+    scope: i64
+    pressed_row: i64
+    sort: u32
+    upload: bool
+    live: bool
+    pressed_group: bool
+}
+
+priv extern service Table {
+    @objc_class("NSTableView") fn tables() -> Object
+    @objc_class("NSTableColumn") fn columns() -> Object
+    @objc("initWithIdentifier:") fn column(obj: Object, identifier: Object) -> Object
+    @objc("setWidth:") fn width(column: Object, width: f64)
+    @objc("width") fn column_width(column: Object) -> f64
+    @objc("setStyle:") fn style(view: Object, style: i64)
+    @objc("setHeaderView:") fn header(view: Object, header: Option<Object>)
+    @objc("setBackgroundColor:") fn background(view: Object, ink: Object)
+    @objc("clearColor") fn clear(colors: Object) -> Object
+    @objc("setIntercellSpacing:") fn spacing(view: Object, move value: Size)
+    @objc("setRowHeight:") fn height(view: Object, value: f64)
+    @objc("rowHeight") fn row_height(view: Object) -> f64
+    @objc("setSelectionHighlightStyle:") fn highlight(view: Object, style: i64)
+    @objc("addTableColumn:") fn add(view: Object, column: Object)
+    @objc("setDelegate:") fn delegate(view: Object, owner: Object)
+    @objc("setDataSource:") fn source(view: Object, owner: Object)
+    @objc("rowAtPoint:") fn row(view: Object, move location: Point) -> i64
+    @objc("initWithFrame:order:filter:") fn list(obj: Object, frame: Option<Object>, move order: Order, filter: Option<Object>) -> Object
+    @objc("maximum") fn maximum(list: Object) -> f64
+    @objc("processAtRow:") fn process(list: Object, index: u64) -> Option<Object>
+    @objc("depthAtRow:") fn depth(list: Object, index: u64) -> u64
+    @objc("bytes") fn data(data: Object) -> std.ffi.Ptr<DetailRow>
+    @objc("reloadData") fn reload(view: Object)
+    @objc("numberOfRows") fn count(view: Object) -> i64
+    @objc("noteNumberOfRowsChanged") fn resize(view: Object)
+    @objc("visibleRect") fn visible(view: Object) -> Rect
+    @objc("rowsInRect:") fn range(view: Object, move bounds: Rect) -> IndexRange
+    @objc("viewAtColumn:row:makeIfNecessary:") fn cell(view: Object, col: i64, row: i64, create: bool) -> Option<Object>
+    @objc("makeViewWithIdentifier:owner:") fn reuse(view: Object, id: Object, owner: Object) -> Option<Object>
+    @c_symbol("pu_init_table") fn init_table() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> Option<Object>>
+    @c_symbol("pu_set_filter") fn set_filter() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_set_bundle") fn set_bundle() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_upload_order") fn upload_order() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_set_upload") fn set_upload() -> std.ffi.CFn<fn(Object, Selector, bool) -> ()>
+    @c_symbol("pu_table_maximum") fn table_maximum() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_table_process") fn table_process() -> std.ffi.CFn<fn(Object, Selector, i64) -> Option<Object>>
+    @c_symbol("pu_request_stop") fn request_stop() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_row_down") fn row_down() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_row_up") fn row_up() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_show_frame") fn show_frame() -> std.ffi.CFn<fn(Object, Selector, Option<Object>, i64, u32, bool, bool, bool) -> ()>
+    @c_symbol("pu_row_count") fn row_count() -> std.ffi.CFn<fn(Object, Selector, Object) -> i64>
+    @c_symbol("pu_table_row") fn table_row() -> std.ffi.CFn<fn(Object, Selector, Object, Object, i64) -> Option<Object>>
+}
+
+priv fn register_table() needs { Runtime, AppKit, Table } {
+    let cls = Runtime.subclass(Table.tables(), c"PUProcessTable", 0)
+    add_storage<TableState>(cls, c"_puTable")
+    conform(cls, c"NSTableViewDelegate")
+    conform(cls, c"NSTableViewDataSource")
+    method(cls, c"initWithFrame:", Table.init_table().raw(), c"@@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    method(cls, c"acceptsFirstMouse:", Runtime.accept().raw(), c"B@:@")
+    method(cls, c"filter", Runtime.property().raw(), c"@@:")
+    method(cls, c"setFilter:", Table.set_filter().raw(), c"v@:@")
+    method(cls, c"trafficBundle", Runtime.property().raw(), c"@@:")
+    method(cls, c"setTrafficBundle:", Table.set_bundle().raw(), c"v@:@")
+    method(cls, c"sortUpload", Table.upload_order().raw(), c"B@:")
+    method(cls, c"setSortUpload:", Table.set_upload().raw(), c"v@:B")
+    method(cls, c"processes", Runtime.property().raw(), c"@@:")
+    method(cls, c"maximum", Table.table_maximum().raw(), c"d@:")
+    method(cls, c"processAtRow:", Table.table_process().raw(), c"@@:q")
+    method(cls, c"requestStop:", Table.request_stop().raw(), c"v@:@")
+    method(cls, c"mouseDown:", Table.row_down().raw(), c"v@:@")
+    method(cls, c"mouseUp:", Table.row_up().raw(), c"v@:@")
+    method(cls, c"showFrame:scope:sortBy:ascending:live:animated:", Table.show_frame().raw(), c"v@:@qIBBB")
+    method(cls, c"numberOfRowsInTableView:", Table.row_count().raw(), c"q@:@")
+    method(cls, c"tableView:viewForTableColumn:row:", Table.table_row().raw(), c"@@:@@q")
+    Runtime.register(cls)
+}
+
+priv fn table_state(view: Object) -> std.ffi.MutPtr<TableState> needs { Runtime, std.Unsafe } {
+    storage<TableState>(view, c"_puTable")
+}
+
+@c_fn("pu_init_table")
+pub fn init_table(this: Object, cmd: Selector, move frame: Rect) -> Option<Object> {
+    provide { Runtime, AppKit, Buttons, Table, Control } {
+        let view = Buttons.init(this, Runtime.named(c"PUProcessTable"), frame) ?? return .None
+        Table.style(view, 4) // NSTableViewStylePlain
+        Table.header(view, .None)
+        Table.background(view, Table.clear(Control.colors()))
+        Table.spacing(view, Size { width: 0.0, height: 0.0 })
+        Table.height(view, 33.0)
+        Table.highlight(view, -1) // NSTableViewSelectionHighlightStyleNone
+        let column = Table.column(Runtime.alloc(Table.columns()), text(c"usage"))
+        defer Runtime.release(column)
+        Table.width(column, frame.width)
+        Table.add(view, column)
+        Table.delegate(view, view)
+        Table.source(view, view)
+        .Some(view)
+    }
+}
+
+priv fn copy_property(owner: Object, key: std.ffi.CStr, value: Option<Object>) needs { Runtime, AppKit, History } {
+    if value is .Some(string) {
+        let copy = History.copy(string)
+        keep(owner, key, .Some(copy))
+        Runtime.release(copy)
+    } else { keep(owner, key, .None) }
+}
+
+@c_fn("pu_set_filter")
+pub fn set_filter(this: Object, cmd: Selector, filter: Option<Object>) {
+    provide { Runtime, AppKit, History } { copy_property(this, c"filter", filter) }
+}
+
+@c_fn("pu_set_bundle")
+pub fn set_bundle(this: Object, cmd: Selector, id: Option<Object>) {
+    provide { Runtime, AppKit, History } { copy_property(this, c"trafficBundle", id) }
+}
+
+@c_fn("pu_upload_order")
+pub fn upload_order(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, std.Unsafe } { table_state(this).read().upload }
+}
+
+@c_fn("pu_set_upload")
+pub fn set_upload(this: Object, cmd: Selector, upload: bool) {
+    provide { Runtime, std.Unsafe } {
+        let slot = table_state(this)
+        let state = slot.read()
+        state.upload = upload
+        slot.write(state)
+    }
+}
+
+@c_fn("pu_table_maximum")
+pub fn table_maximum(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { table_state(this).read().maximum }
+}
+
+@c_fn("pu_row_count")
+pub fn row_count(this: Object, cmd: Selector, table: Object) -> i64 {
+    provide { Runtime, std.Unsafe } { table_state(this).read().count.to_i64() }
+}
+
+priv fn table_item(state: TableState, index: u64) -> DetailRow needs { Table, std.Unsafe } {
+    if index >= state.count { return detail(.None, .None, 0.0, 0) }
+    if state.list.raw == 0 { return Table.data(state.data).read_at(index) }
+    let process = Table.process(state.list, index)
+    detail(process, .None, 0.0, 0)
+}
+
+@c_fn("pu_table_process")
+pub fn table_process(this: Object, cmd: Selector, row: i64) -> Option<Object> {
+    provide { Runtime, Table, std.Unsafe } {
+        if row < 0 { return .None }
+        optional(table_item(table_state(this).read(), row.to_u64()).owner)
+    }
+}
+
+@c_fn("pu_request_stop")
+pub fn request_stop(this: Object, cmd: Selector, sender: Object) {
+    provide { Runtime, AppKit, View, Chart, Registry } {
+        let process = get(sender, c"pressed") ?? (get(sender, c"process") ?? return)
+        if dashboard_for(this) is .Some(view) { View.review(view, process) }
+    }
+}
+
+priv fn event_row(table: Object, event: Object) -> i64 needs { Table, Chart } {
+    Table.row(table, Chart.convert(table, Chart.location(event), .None))
+}
+
+@c_fn("pu_row_down")
+pub fn row_down(this: Object, cmd: Selector, event: Object) {
+    provide { Runtime, AppKit, Table, Chart, std.Unsafe } {
+        // A live update can reorder the rows while the mouse is down.
+        let slot = table_state(this)
+        let state = slot.read()
+        state.pressed_row = event_row(this, event)
+        let row = if state.pressed_row < 0 { detail(.None, .None, 0.0, 0) }
+                  else { table_item(state, state.pressed_row.to_u64()) }
+        keep(this, c"puPressed", optional(row.owner))
+        state.pressed_group = row.tasks > 1
+        slot.write(state)
+    }
+}
+
+@c_fn("pu_row_up")
+pub fn row_up(this: Object, cmd: Selector, event: Object) {
+    provide { Runtime, AppKit, Table, Chart, Registry, View, std.Unsafe } {
+        let process = get(this, c"puPressed") ?? return
+        defer keep(this, c"puPressed", .None)
+        let state = table_state(this).read()
+        if event_row(this, event) == state.pressed_row {
+            let _ = inspect_row(this, process, state.pressed_group)
+        }
+    }
+}
+
+priv fn configure_cell(cell: Object, state: TableState, index: u64, animated: bool)
+        needs { Runtime, AppKit, NS, Cells, Rows, Table, Identity, Format, Control, Heart, Layer, Darwin, std.Unsafe } {
+    let row = table_item(state, index)
+    if row.item.raw == 0 && row.owner.raw == 0 { return }
+    let usage = cell_usage(row)
+    let depth: u64 = 0
+    if state.list.raw != 0 {
+        depth = Table.depth(state.list, index)
+        row.level = if state.sort == MEMORY_KEY { usage.memory.to_f64() } else { usage.cpu }
+    }
+    let style = CellStyle { stop: cell_style(cell).read().stop, scope: state.scope, depth,
+                            width: meter(row, state.maximum), sort: state.sort, upload: state.upload,
+                            live: state.live && state.scope != DOCKER && state.scope != TRAFFIC_APPS }
+    display_cell(cell, row, style, usage, animated)
+}
+
+@c_fn("pu_table_row")
+pub fn table_row(this: Object, cmd: Selector, table: Object, column: Object, row: i64) -> Option<Object> {
+    provide { Runtime, AppKit, NS, Control, Cells, Rows, Table, Identity, Format, Buttons, Heart, Layer,
+              Paint, Darwin, std.Unsafe } {
+        let state = table_state(this).read()
+        if row < 0 || row.to_u64() >= state.count { return .None }
+        let id = text(c"usage")
+        let cell = Table.reuse(table, id, this) ?? new_cell(table, rect(0.0, 0.0, Table.column_width(column), Table.row_height(table)), id)
+        configure_cell(cell, state, row.to_u64(), false)
+        .Some(cell)
+    }
+}
+
+priv fn update_table(view: Object, frame: Option<Object>, mut state: TableState, ascending: bool)
+        needs { Runtime, AppKit, NS, Rows, Table, Inspector, std.Unsafe } {
+    let filter = get(view, c"filter")
+    if state.scope >= DOCKER {
+        let order = ListOrder { metric: state.sort, ascending }
+        let result = details(frame, state.scope, order, state.upload, filter, get(view, c"trafficBundle"))
+        // The owner array holds the sample and every borrowed row object.
+        keep(view, c"processes", .None)
+        keep(view, c"puOwners", .Some(result.owners))
+        keep(view, c"puDetails", .Some(result.data))
+        state.list = Object { raw: 0 }
+        state.data = result.data
+        state.count = NS.length(result.data) / std.mem.size_of<DetailRow>()
+        state.maximum = result.maximum
+    } else {
+        let order = Order { scope: state.scope, memory: state.sort == MEMORY_KEY, ascending }
+        let list = Table.list(Runtime.alloc(Runtime.named(c"PUProcessList")), frame, order, filter)
+        defer Runtime.release(list)
+        keep(view, c"puOwners", .None)
+        keep(view, c"puDetails", .None)
+        keep(view, c"processes", .Some(list))
+        state.list = list
+        state.data = Object { raw: 0 }
+        state.count = NS.count(list)
+        state.maximum = Table.maximum(list)
+    }
+}
+
+@c_fn("pu_show_frame")
+priv fn show_frame(this: Object, cmd: Selector, frame: Option<Object>, scope: i64, sort: u32,
+                  ascending: bool, live: bool, animated: bool) {
+    provide { Runtime, AppKit, NS, Control, Cells, Rows, Table, Identity, Format, Heart, Layer,
+              Inspector, Darwin, std.Unsafe } {
+        let slot = table_state(this)
+        let state = slot.read()
+        state.scope = scope
+        state.sort = sort
+        state.live = live
+        update_table(this, frame, mut state, ascending)
+        slot.write(state)
+        if !animated {
+            Table.reload(this)
+            return
+        }
+        // Keep the scroll offset and all visible cells. Offscreen rows are
+        // configured on demand by the table delegate with the latest state.
+        if Table.count(this) != state.count.to_i64() { Table.resize(this) }
+        if state.count == 0 { return }
+        let visible = Table.range(this, Table.visible(this))
+        if visible.length == 0 || visible.start >= state.count { return }
+        for i in visible.start..std.num.min(visible.start + visible.length, state.count) {
+            if Table.cell(this, 0, i.to_i64(), false) is .Some(cell) { configure_cell(cell, state, i, true) }
+        }
+    }
+}

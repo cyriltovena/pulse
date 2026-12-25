@@ -1,0 +1,88 @@
+namespace pulse
+
+priv extern service Format {
+    // All patterns are literals with exactly one double. Mark the variadic
+    // boundary explicitly because Darwin puts this argument on the stack.
+    fn decimal(cls: Object, sel: Selector, pattern: Object, ...value: f64) -> Object = "objc_msgSend"
+    @objc_class("NSDateFormatter") fn clocks() -> Object
+    @objc_class("NSLocale") fn locales() -> Object
+    @objc("localeWithLocaleIdentifier:") fn locale(cls: Object, name: Object) -> Object
+    @objc("setLocale:") fn set_locale(clock: Object, locale: Object)
+    @objc("setDateFormat:") fn pattern(clock: Object, pattern: Object)
+    @objc_class("NSDate") fn dates() -> Object
+    @objc("dateWithTimeIntervalSince1970:") fn date(cls: Object, wall: f64) -> Object
+    @objc("stringFromDate:") fn format(clock: Object, date: Object) -> Object
+}
+
+priv fn fixed(pattern: std.ffi.CStr, value: f64) -> Object needs { AppKit, Format } {
+    Format.decimal(AppKit.string(), AppKit.selector(c"stringWithFormat:"), text(pattern), value)
+}
+
+@export("pulse_label")
+pub fn metric_name(metric: u32) -> Object needs { AppKit } {
+    text(match metric {
+        0 => c"CPU"
+        1 => c"Memory"
+        2 => c"GPU"
+        _ => c"Network"
+    })
+}
+
+@export("pulse_symbol_name")
+pub fn symbol_name(metric: u32) -> Object needs { AppKit } {
+    text(match metric {
+        0 => c"cpu"
+        1 => c"memorychip"
+        2 => c"square.3.layers.3d"
+        _ => c"arrow.up.arrow.down"
+    })
+}
+
+@export("pulse_reading")
+pub fn reading(metric: u32, amount: f64) -> Object needs { AppKit, Format } {
+    if amount < 0.0 { return text(c"—") }
+    if metric == MEMORY_KEY {
+        if amount >= 1073741824.0 { return fixed(c"%.1f GiB", amount / 1073741824.0) }
+        if amount > 0.0 && amount < 1048576.0 { return text(c"<1 MiB") }
+        return fixed(c"%.0f MiB", amount / 1048576.0)
+    }
+    if metric == NETWORK_KEY {
+        if amount < 1000.0 { return fixed(c"%.0f B/s", amount) }
+        let rate = amount / 1000.0
+        if rate < 1000.0 { return fixed(if rate < 10.0 { c"%.1f KB/s" } else { c"%.0f KB/s" }, rate) }
+        rate /= 1000.0
+        if rate < 1000.0 { return fixed(if rate < 10.0 { c"%.1f MB/s" } else { c"%.0f MB/s" }, rate) }
+        rate /= 1000.0
+        return fixed(if rate < 10.0 { c"%.1f GB/s" } else { c"%.0f GB/s" }, rate)
+    }
+    if amount > 0.0 && amount < 0.5 { return text(c"<1%") }
+    fixed(c"%.0f%%", amount)
+}
+
+@export("pulse_share")
+pub fn share(percent: f64) -> Object needs { AppKit, Format } {
+    if percent < 0.0 { return text(c"—") }
+    if percent > 0.0 && percent < 0.05 { return text(c"<0.1%") }
+    fixed(c"%.1f%%", percent)
+}
+
+@export("pulse_gpu_label")
+pub fn gpu_label(amount: f64) -> Object needs { AppKit, Format } {
+    if amount < 0.0 { return text(c"—") }
+    if amount > 0.0 && amount < 0.05 { return text(c"<0.1 ms/s") }
+    fixed(if amount > 0.0 && amount < 100.0 { c"%.1f ms/s" } else { c"%.0f ms/s" }, amount)
+}
+
+@export("pulse_clock")
+pub fn clock(wall: f64) -> Object needs { AppKit, Format, Runtime } {
+    let cls = Format.clocks()
+    let formatter = get(cls, c"puClock") ?? {
+        let created = Runtime.new(cls)
+        Format.set_locale(created, Format.locale(Format.locales(), text(c"en_US_POSIX")))
+        Format.pattern(created, text(c"HH:mm:ss"))
+        keep(cls, c"puClock", .Some(created))
+        Runtime.release(created)
+        created
+    }
+    Format.format(formatter, Format.date(Format.dates(), wall))
+}

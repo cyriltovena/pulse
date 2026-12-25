@@ -37,8 +37,7 @@ pub struct ListState {
 
 // CPU and Memory share a filter. Network remembers Traffic or Ports, and GPU
 // always opens on All. Only a transition between these groups clears search.
-@export("pulse_select_metric")
-pub fn select_metric(mut state: ListState, previous: u32, metric: u32) -> bool {
+priv fn select_metric(mut state: ListState, previous: u32, metric: u32) -> bool {
     let changed = (previous == NETWORK_KEY) != (metric == NETWORK_KEY) ||
                   (previous == GPU_KEY) != (metric == GPU_KEY)
     if changed {
@@ -58,8 +57,7 @@ pub fn select_metric(mut state: ListState, previous: u32, metric: u32) -> bool {
     changed
 }
 
-@export("pulse_sort")
-pub fn sort_list(mut state: ListState, secondary: bool) {
+priv fn sort_list(mut state: ListState, secondary: bool) {
     match group(state.scope) {
         .Traffic => {
             state.traffic_ascending = state.upload == secondary && !state.traffic_ascending
@@ -91,11 +89,11 @@ priv extern service Filter {
     @objc("setPlaceholderString:") fn hint(search: Object, label: Object)
 }
 
-@repr(C)
-pub struct Filters {
+@repr(C) @derive(Copy)
+priv struct Filters {
     pub traffic: Object
     pub ports: Object
-    pub scopes: [Object; 12]
+    scopes: Object
     pub search: Object
     pub primary: Object
     pub secondary: Object
@@ -105,8 +103,7 @@ priv fn tab(view: Object, x: f64, width: f64, title: std.ffi.CStr, label: std.ff
     button(view, rect(x, 383.0, width, 24.0), title, label, c"changeFilter:")
 }
 
-@export("pulse_filters")
-pub fn filters(move view: Object, move search: Object) -> Filters needs { AppKit, Control } {
+priv fn filters(view: Object, search: Object) -> Filters needs { AppKit, Control, Runtime, Collections } {
     let traffic = button(view, rect(19.0, 383.0, 71.0, 24.0), c"Traffic", c"Network traffic", c"changeNetworkView:")
     let ports = button(view, rect(90.0, 383.0, 61.0, 24.0), c"Ports", c"Open ports", c"changeNetworkView:")
     Control.tag(traffic, TRAFFIC_APPS)
@@ -130,7 +127,7 @@ pub fn filters(move view: Object, move search: Object) -> Filters needs { AppKit
     Control.add(view, search)
     let primary = button(view, rect(273.0, 414.0, 69.0, 24.0), c"CPU", c"Sort by share of the entire CPU", c"sort:")
     let secondary = button(view, rect(354.0, 414.0, 71.0, 24.0), c"Memory", c"Sort by physical footprint", c"sort:")
-    Filters { traffic, ports, scopes, search, primary, secondary }
+    Filters { traffic, ports, scopes: control_group(view, c"puScopes", scopes), search, primary, secondary }
 }
 
 priv fn header(b: Object, title: std.ffi.CStr, label: std.ffi.CStr, color: Option<Object>, ascending: bool) needs { AppKit, Control, Filter } {
@@ -154,7 +151,7 @@ priv fn headers(bar: Filters, state: ListState, order: ListOrder, inspecting: bo
         let actions = state.scope != TRAFFIC_APPS && !inspecting
         Control.frame(first, rect(if actions { 247.0 } else { 272.0 }, 414.0, 80.0, 24.0))
         Control.frame(second, rect(if actions { 327.0 } else { 360.0 }, 414.0, 75.0, 24.0))
-        let blue = Control.accent(NETWORK_KEY)
+        let blue = accent(NETWORK_KEY)
         header(first, c"Down", c"Sort by download rate", if state.upload { .None } else { .Some(blue) }, order.ascending)
         header(second, c"Up", c"Sort by upload rate", if state.upload { .Some(blue) } else { .None }, order.ascending)
         return
@@ -167,24 +164,24 @@ priv fn headers(bar: Filters, state: ListState, order: ListOrder, inspecting: bo
     // The hidden second header also positions the Binding label for ports.
     Control.frame(second, rect((if gpu { 345.0 } else { 354.0 }) - space, 414.0, if gpu { 82.0 } else { 71.0 }, 24.0))
     if kind == .Ports {
-        header(first, c"Port", c"Sort by port number", .Some(Control.accent(NETWORK_KEY)), order.ascending)
+        header(first, c"Port", c"Sort by port number", .Some(accent(NETWORK_KEY)), order.ascending)
         return
     }
     let cpu = order.metric == CPU_KEY
     header(first, if docker { c"vCPU" } else { c"CPU" },
            if docker { c"Sort by CPU use relative to one guest core" } else { c"Sort by share of the entire CPU" },
-           if cpu { .Some(Control.color(0xff8493)) } else { .None }, order.ascending)
+           if cpu { .Some(color(0xff8493)) } else { .None }, order.ascending)
     header(second, if gpu { c"GPU time" } else { c"Memory" },
            if gpu { c"Sort by GPU time per second" }
            else if docker { c"Sort by guest memory less inactive file cache when available" }
            else { c"Sort by physical footprint" },
-           if cpu { .None } else { .Some(Control.accent(order.metric)) }, order.ascending)
+           if cpu { .None } else { .Some(accent(order.metric)) }, order.ascending)
 }
 
 priv fn network_tab(b: Object, selected: bool) needs { AppKit, Control } {
     AppKit.hidden(b, false)
     Control.select(b, selected)
-    Control.tint(b, if selected { .Some(Control.accent(NETWORK_KEY)) } else { .None })
+    Control.tint(b, if selected { .Some(accent(NETWORK_KEY)) } else { .None })
 }
 
 @repr(C) @derive(Copy, Eq)
@@ -195,13 +192,13 @@ pub struct ListView {
 }
 
 // The table and its headers must use the same order, including in history.
-@export("pulse_refresh_filters")
-pub fn refresh_filters(bar: Filters, mut shown: ListView, view: ListView) -> ListOrder needs { AppKit, Control, Filter } {
+priv fn refresh_filters(bar: Filters, mut shown: ListView, view: ListView) -> ListOrder needs { AppKit, Control, Filter, NS } {
     let order = list_order(view.state)
     // Samples change while the user scrubs. The controls only change when
     // the selection or the layout changes. Leave the field editor alone.
     if shown == view { return order }
-    let change_tabs = shown.state.scope != view.state.scope || shown.detail != view.detail
+    let previous = shown.state.scope
+    let change_tabs = previous != view.state.scope || shown.detail != view.detail
     shown = view
     let state = view.state
     if !change_tabs {
@@ -218,10 +215,12 @@ pub fn refresh_filters(bar: Filters, mut shown: ListView, view: ListView) -> Lis
         AppKit.hidden(bar.traffic, true)
         AppKit.hidden(bar.ports, true)
     }
-    for i in 0..bar.scopes.len {
-        let b = bar.scopes[i]
+    for i in 0..NS.count(bar.scopes) {
+        let b = NS.at(bar.scopes, i)
         AppKit.hidden(b, view.detail || group(i.to_i64()) != kind)
-        Control.select(b, state.scope == i.to_i64())
+        if i.to_i64() == previous || i.to_i64() == state.scope {
+            Control.select(b, state.scope == i.to_i64())
+        }
     }
     AppKit.hidden(bar.search, view.detail)
     AppKit.hidden(bar.primary, view.detail)

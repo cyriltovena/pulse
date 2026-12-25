@@ -1,0 +1,264 @@
+namespace pulse
+
+priv const DOCKER_LIMIT: u64 = 24
+priv const MAX_REPLY: u64 = 2097152
+priv const CURL_URL: i32 = 10002
+priv const CURL_TIMEOUT_MS: i32 = 155
+priv const CURL_WRITE_DATA: i32 = 10001
+priv const CURL_RESPONSE_CODE: i32 = 2097154
+priv const CURL_UNIX_SOCKET: i32 = 10231
+priv const CURL_PROXY: i32 = 10004
+priv const CURL_NO_SIGNAL: i32 = 99
+priv const CURL_WRITE: i32 = 20011
+
+@repr(C)
+pub struct FileStatus { device: u32, pub mode: u16, links: u16, rest: [u64; 17] }
+
+@repr(C) @derive(Copy)
+priv struct Engine {
+    handle: u64
+    listed: u64
+    refresh: f64
+    retry: f64
+    last: f64
+}
+
+priv extern service Docker {
+    fn stat(path: std.ffi.Ptr<u8>, mut result: FileStatus) -> i32 = "stat"
+    fn open() -> u64 = "curl_easy_init"
+    fn close(handle: u64) = "curl_easy_cleanup"
+    fn configure(handle: u64, option: i32, ...value: u64) -> i32 = "curl_easy_setopt"
+    fn perform(handle: u64) -> i32 = "curl_easy_perform"
+    fn status(handle: u64, key: i32, ...address: u64) -> i32 = "curl_easy_getinfo"
+    fn ids(src: std.ffi.Ptr<u8>, len: u64, mut keys: [u8]) -> i64 = "pulse_container_ids"
+    fn stats(src: std.ffi.Ptr<u8>, len: u64, key: std.ffi.Ptr<u8>, bytes: u64, previous: GuestCPU, mut name: [u8]) -> ContainerStats = "pulse_container_stats"
+    @objc("fileSystemRepresentation") fn file(path: Object) -> std.ffi.Ptr<u8>
+    @objc("stringByExpandingTildeInPath") fn expand(path: Object) -> Object
+    @objc("socketPath") fn socket(reader: Object) -> Option<Object>
+    @objc("lengthOfBytesUsingEncoding:") fn size(string: Object, encoding: u64) -> u64
+    @objc("appendBytes:length:") fn append(body: Object, bytes: std.ffi.Ptr<u8>, count: u64)
+    @objc("initWithReply:identifier:previous:") fn container(obj: Object, reply: Object, key: Object, previous: Option<Object>) -> Option<Object>
+    @objc("initWithRows:listed:") fn sample(obj: Object, rows: Object, listed: u64) -> Object
+    @c_symbol("pu_receive") fn receive() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, u64, u64, Object) -> u64>
+    @c_symbol("pu_init_container") fn init_container() -> std.ffi.CFn<fn(Object, Selector, Object, Object, Option<Object>) -> Option<Object>>
+    @c_symbol("pu_guest_busy") fn guest_busy() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_guest_bytes") fn guest_bytes() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_init_containers") fn init_containers() -> std.ffi.CFn<fn(Object, Selector, Object, u64) -> Option<Object>>
+    @c_symbol("pu_listed") fn listed() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_docker_socket") fn docker_socket() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_read_docker") fn read_docker() -> std.ffi.CFn<fn(Object, Selector, f64) -> Option<Object>>
+    @c_symbol("pu_close_docker") fn close_docker() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+}
+
+priv fn register_docker() needs { Runtime, AppKit, Docker } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUContainer", 0)
+    add_storage<ContainerStats>(cls, c"_puStats")
+    method(cls, c"initWithReply:identifier:previous:", Docker.init_container().raw(), c"@@:@@@")
+    method(cls, c"identifier", Runtime.property().raw(), c"@@:")
+    method(cls, c"name", Runtime.property().raw(), c"@@:")
+    method(cls, c"cpu", Docker.guest_busy().raw(), c"d@:")
+    method(cls, c"memory", Docker.guest_bytes().raw(), c"d@:")
+    register_record(cls, c"_puStats")
+
+    cls = Runtime.subclass(Runtime.object(), c"PUDockerSample", 0)
+    add_storage<u64>(cls, c"_puListed")
+    method(cls, c"initWithRows:listed:", Docker.init_containers().raw(), c"@@:@Q")
+    method(cls, c"rows", Runtime.property().raw(), c"@@:")
+    method(cls, c"listed", Docker.listed().raw(), c"Q@:")
+    register_record(cls, c"_puListed")
+
+    cls = Runtime.subclass(Runtime.object(), c"PUDockerReader", 0)
+    add_storage<Engine>(cls, c"_puEngine")
+    add_storage<i64>(cls, c"_puResponse")
+    method(cls, c"socketPath", Docker.docker_socket().raw(), c"@@:")
+    method(cls, c"readAt:", Docker.read_docker().raw(), c"@@:d")
+    method(cls, c"dealloc", Docker.close_docker().raw(), c"v@:")
+    register_record(cls, c"_puEngine")
+}
+
+@export("pulse_socket_file")
+pub fn socket_file(info: FileStatus) -> bool { (info.mode & 0xf000) == 0xc000 }
+
+@c_fn("pu_docker_socket")
+pub fn docker_socket(this: Object, cmd: Selector) -> Option<Object> {
+    provide { AppKit, Docker } {
+        for name in [c"/var/run/docker.sock", c"~/.docker/run/docker.sock", c"~/.orbstack/run/docker.sock"] {
+            let path = Docker.expand(text(name))
+            let info = FileStatus { device: 0, mode: 0, links: 0, rest: [0; 17] }
+            if Docker.stat(Docker.file(path), mut info) == 0 && socket_file(info) { return .Some(path) }
+        }
+        .None
+    }
+}
+
+@c_fn("pu_init_container")
+pub fn init_container(this: Object, cmd: Selector, body: Object, key: Object, previous: Option<Object>) -> Option<Object> {
+    provide { Runtime, AppKit, NS, Registry, Rows, Docker, std.Unsafe } {
+        let obj = Runtime.init(this, Runtime.named(c"PUContainer")) ?? return .None
+        let prior = if previous is .Some(row) && AppKit.equal(Rows.identifier(row), key) {
+            record_data<ContainerStats>(row).read().counters
+        } else { empty_stats().counters }
+        let length = NS.length(body)
+        if length == 0 || length > MAX_REPLY { Runtime.release(obj); return .None }
+        let name: Vec<u8> = [0 for _ in 0..length]
+        let stats = Docker.stats(Registry.bytes(body), length, NS.string_bytes(key), Docker.size(key, 4), prior, mut name)
+        if stats.name_len == 0 { Runtime.release(obj); return .None }
+        let .Some(label) = utf8_string(name[0..stats.name_len]) else { Runtime.release(obj); return .None }
+        record_data<ContainerStats>(obj).write(stats)
+        keep(obj, c"identifier", .Some(key))
+        keep(obj, c"name", .Some(label))
+        .Some(obj)
+    }
+}
+
+@c_fn("pu_guest_busy")
+pub fn guest_busy(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<ContainerStats>(this).read().cpu }
+}
+
+@c_fn("pu_guest_bytes")
+pub fn guest_bytes(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<ContainerStats>(this).read().memory }
+}
+
+@c_fn("pu_init_containers")
+pub fn init_containers(this: Object, cmd: Selector, rows: Object, count: u64) -> Option<Object> {
+    provide { Runtime, AppKit, History, std.Unsafe } {
+        let obj = Runtime.init(this, Runtime.named(c"PUDockerSample")) ?? return .None
+        keep(obj, c"rows", .Some(Runtime.autorelease(History.copy(rows))))
+        record_data<u64>(obj).write(count)
+        .Some(obj)
+    }
+}
+
+@c_fn("pu_listed")
+pub fn listed(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { record_data<u64>(this).read() }
+}
+
+@c_fn("pu_close_docker")
+pub fn close_docker(this: Object, cmd: Selector) {
+    provide { Runtime, Docker, std.Unsafe } {
+        let handle = record_data<Engine>(this).read().handle
+        if handle != 0 { Docker.close(handle) }
+        Runtime.dealloc(this, Runtime.named(c"PUDockerReader"))
+    }
+}
+
+@c_fn("pu_receive")
+pub fn receive(bytes: std.ffi.Ptr<u8>, size: u64, count: u64, body: Object) -> u64 {
+    provide { Docker, NS } {
+        let used = NS.length(body)
+        if used > MAX_REPLY || size == 0 || count > (MAX_REPLY - used) / size { return 0 }
+        Docker.append(body, bytes, size * count)
+        size * count
+    }
+}
+
+// Use only the local socket. Refuse the connection if libcurl cannot
+// disable proxies or install the bounded receiver. Redirects stay off.
+priv fn connect_docker(reader: Object) -> u64 needs { Docker, AppKit, NS } {
+    let socket = Docker.socket(reader) ?? return 0
+    let handle = Docker.open()
+    if handle == 0 { return 0 }
+    if Docker.configure(handle, CURL_UNIX_SOCKET, Docker.file(socket).raw()) != 0 ||
+       Docker.configure(handle, CURL_PROXY, NS.string_bytes(text(c"")).raw()) != 0 ||
+       Docker.configure(handle, CURL_NO_SIGNAL, 1) != 0 ||
+       Docker.configure(handle, CURL_WRITE, Docker.receive().raw()) != 0 {
+        Docker.close(handle)
+        return 0
+    }
+    handle
+}
+
+priv fn docker_get(reader: Object, handle: u64, path: Object, deadline: f64) -> Option<Object>
+        needs { Runtime, AppKit, Docker, Chart, NS, Collections, std.Unsafe } {
+    let remaining = (deadline - uptime()) * 1000.0
+    if remaining < 1.0 { return .None }
+    let body = NS.empty_data(NS.buffers())
+    let url = join([text(c"http://localhost/v1.44/"), path])
+    if Docker.configure(handle, CURL_URL, NS.string_bytes(url).raw()) != 0 ||
+       Docker.configure(handle, CURL_TIMEOUT_MS, remaining.to_u64()) != 0 ||
+       Docker.configure(handle, CURL_WRITE_DATA, body.raw) != 0 ||
+       Docker.perform(handle) != 0 { return .None }
+    let status = storage<i64>(reader, c"_puResponse")
+    if Docker.status(handle, CURL_RESPONSE_CODE, status.raw()) != 0 || status.read() != 200 { return .None }
+    .Some(body)
+}
+
+priv fn container_keys(reader: Object, handle: u64, deadline: f64) -> (Option<Object>, u64)
+        needs { Runtime, AppKit, Docker, Chart, NS, Collections, Registry, std.Unsafe } {
+    // Drop the list payload before requesting any stats. Only validated
+    // opaque IDs leave this pool.
+    let pool = Runtime.push()
+    defer Runtime.pop(pool)
+    let list = docker_get(reader, handle, text(c"containers/json"), deadline) ?? return (.None, 0)
+    if NS.length(list) == 0 { return (.None, 0) }
+    let keys: [u8; 1536] = [0; 1536]
+    let n = Docker.ids(Registry.bytes(list), NS.length(list), mut keys)
+    if n < 0 { return (.None, 0) }
+    let ids = array()
+    for i in 0..std.num.min(n.to_u64(), DOCKER_LIMIT) {
+        let key = utf8_string(keys[i * 64..(i + 1) * 64]) ?? return (.None, 0)
+        NS.add(ids, key)
+    }
+    keep(reader, c"puIDs", .Some(ids))
+    (.Some(ids), n.to_u64())
+}
+
+priv fn append_container(reader: Object, handle: u64, deadline: f64, key: Object, previous: Object, next: Object, rows: Object)
+        needs { Runtime, AppKit, Docker, Chart, NS, Collections, std.Unsafe } {
+    let pool = Runtime.push()
+    defer Runtime.pop(pool)
+    let path = join([text(c"containers/"), key, text(c"/stats?stream=false&one-shot=true")])
+    let body = docker_get(reader, handle, path, deadline) ?? return
+    let obj = Runtime.alloc(Runtime.named(c"PUContainer"))
+    let row = Docker.container(obj, body, key, NS.get(previous, key)) ?? return
+    NS.put(next, row, key)
+    NS.add(rows, row)
+    Runtime.release(row)
+}
+
+@c_fn("pu_read_docker")
+pub fn read_docker(this: Object, cmd: Selector, time: f64) -> Option<Object> {
+    provide { Runtime, AppKit, Docker, Chart, NS, Collections, Registry, std.Unsafe } {
+        let data = record_data<Engine>(this)
+        let state = data.read()
+        if time < state.retry { return .None }
+        if state.handle == 0 {
+            state.handle = connect_docker(this)
+            if state.handle == 0 {
+                state.retry = time + 15.0
+                data.write(state)
+                return .None
+            }
+        }
+        let deadline = uptime() + 0.15
+        let keys = get(this, c"puIDs")
+        if keys is .None || time >= state.refresh {
+            let (ids, count) = container_keys(this, state.handle, deadline)
+            if ids is .None {
+                keep(this, c"puIDs", .None)
+                keep(this, c"puLastRows", .None)
+                Docker.close(state.handle)
+                state.handle = 0
+                state.retry = time + 15.0
+                data.write(state)
+                return .None
+            }
+            keys = ids
+            state.listed = count
+            state.refresh = time + 5.0
+        }
+        let ids = keys ?? return .None
+        let previous = if time - state.last > GAP_SECONDS { dictionary() } else { get(this, c"puLastRows") ?? dictionary() }
+        let next = dictionary()
+        let rows = array()
+        for i in 0..NS.count(ids) { append_container(this, state.handle, deadline, NS.at(ids, i), previous, next, rows) }
+        keep(this, c"puLastRows", .Some(next))
+        state.last = time
+        data.write(state)
+        let sample = Docker.sample(Runtime.alloc(Runtime.named(c"PUDockerSample")), rows, state.listed)
+        .Some(Runtime.autorelease(sample))
+    }
+}

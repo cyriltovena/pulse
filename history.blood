@@ -1,0 +1,122 @@
+namespace pulse
+
+priv const HISTORY_CAPACITY: u64 = 902
+priv const HISTORY_SECONDS: f64 = 900.0
+
+@repr(C) @derive(Copy)
+priv struct IndexRange { start: u64, length: u64 }
+
+// The history object owns its inline sample buffer. Its frames own the
+// attribution at the same indices. All access stays on the AppKit thread.
+@repr(C) @derive(Copy)
+priv struct HistoryData {
+    frames: Object
+    samples: std.ffi.MutPtr<Sample>
+    count: u64
+}
+
+priv extern service History {
+    @objc("addObjectsFromArray:") fn extend(dest: Object, source: Object)
+    @objc("removeObjectsInRange:") fn remove(array: Object, move range: IndexRange)
+    @objc("copy") fn copy(obj: Object) -> Object
+    fn copy_samples(dest: std.ffi.MutPtr<Sample>, source: std.ffi.Ptr<Sample>, bytes: u64) -> u64 = "memcpy"
+    @c_symbol("pu_copy_history") fn copy_history() -> std.ffi.CFn<fn(Object, Selector, u64) -> Object>
+    @c_symbol("pu_samples") fn samples() -> std.ffi.CFn<fn(Object, Selector) -> std.ffi.Ptr<Sample>>
+    @c_symbol("pu_init_history") fn init_history() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_frame_count") fn frame_count() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_frame_at") fn frame_at() -> std.ffi.CFn<fn(Object, Selector, u64) -> Option<Object>>
+    @c_symbol("pu_append_frame") fn append_frame() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+}
+
+// Borrow the inline array through Blood's slice ABI. This keeps the numeric
+// routines testable as ordinary slice functions, without copying 902 samples
+// every time AppKit asks for a cursor, a range or a peak.
+priv extern service Samples {
+    fn append(buffer: std.ffi.MutPtr<Sample>, size: u64, used: u64, next: Sample, seconds: f64) -> u64 = "pulse_append"
+    fn live(buffer: std.ffi.Ptr<Sample>, n: u64, seconds: f64) -> Window = "pulse_live"
+    fn resize(buffer: std.ffi.Ptr<Sample>, n: u64, mut w: Window, seconds: f64) = "pulse_resize"
+    fn peak(buffer: std.ffi.Ptr<Sample>, n: u64, metric: u32, start: f64, end: f64) -> u64 = "pulse_peak"
+    fn select_peak(buffer: std.ffi.Ptr<Sample>, n: u64, mut w: Window, metric: u32) -> bool = "pulse_select_peak"
+    fn inspect(buffer: std.ffi.Ptr<Sample>, n: u64, mut w: Window, metric: u32, time: f64, target: f64, radius: f64, lock: bool) -> bool = "pulse_inspect"
+    fn step(buffer: std.ffi.Ptr<Sample>, n: u64, mut w: Window, amount: i64) -> bool = "pulse_step"
+}
+
+priv fn register_history() needs { Runtime, AppKit, History } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUHistory", 0)
+    conform(cls, c"NSCopying")
+    add_storage<HistoryData>(cls, c"_puHistory")
+    add_storage<[Sample; 902]>(cls, c"_puSamples")
+    method(cls, c"copyWithZone:", History.copy_history().raw(), c"@@:^{_NSZone=}")
+    method(cls, c"samples", History.samples().raw(), c"r^{pulse_Sample=ddddddd}@:")
+    method(cls, c"init", History.init_history().raw(), c"@@:")
+    method(cls, c"count", History.frame_count().raw(), c"Q@:")
+    method(cls, c"frameAt:", History.frame_at().raw(), c"@@:Q")
+    method(cls, c"append:", History.append_frame().raw(), c"v@:@")
+    register_record(cls, c"_puHistory")
+}
+
+priv fn history_data(this: Object) -> std.ffi.MutPtr<HistoryData> needs { Runtime, std.Unsafe } {
+    record_data<HistoryData>(this)
+}
+
+@c_fn("pu_init_history")
+pub fn init_history(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, AppKit, NS, std.Unsafe } {
+        let history = Runtime.init(this, Runtime.named(c"PUHistory")) ?? return .None
+        let frames = Runtime.new(NS.arrays())
+        keep(history, c"puFrames", .Some(frames))
+        Runtime.release(frames)
+        let samples = storage<Sample>(history, c"_puSamples")
+        history_data(history).write(HistoryData { frames, samples, count: 0 })
+        .Some(history)
+    }
+}
+
+@c_fn("pu_copy_history")
+pub fn copy_history(this: Object, cmd: Selector, zone: u64) -> Object {
+    provide { Runtime, History, std.Unsafe } {
+        let copy = Runtime.new(Runtime.named(c"PUHistory"))
+        let source = history_data(this).read()
+        let dest = history_data(copy).read()
+        dest.count = source.count
+        let _ = History.copy_samples(dest.samples, std.ffi.Ptr.as_const(source.samples), dest.count * std.mem.size_of<Sample>())
+        History.extend(dest.frames, source.frames)
+        history_data(copy).write(dest)
+        copy
+    }
+}
+
+@c_fn("pu_frame_count")
+pub fn frame_count(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { history_data(this).read().count }
+}
+
+@c_fn("pu_samples")
+pub fn sample_buffer(this: Object, cmd: Selector) -> std.ffi.Ptr<Sample> {
+    provide { Runtime, std.Unsafe } { std.ffi.Ptr.as_const(history_data(this).read().samples) }
+}
+
+priv fn frame_at_index(data: HistoryData, index: u64) -> Option<Object> needs { NS } {
+    if index < data.count { .Some(NS.at(data.frames, index)) } else { .None }
+}
+
+@c_fn("pu_frame_at")
+pub fn frame_at(this: Object, cmd: Selector, index: u64) -> Option<Object> {
+    provide { Runtime, NS, std.Unsafe } { frame_at_index(history_data(this).read(), index) }
+}
+
+@c_fn("pu_append_frame")
+pub fn append_frame(this: Object, cmd: Selector, frame: Object) {
+    provide { Runtime, NS, Time, History, Samples, std.Unsafe } {
+        let state = history_data(this)
+        let data = state.read()
+        let count = Samples.append(data.samples, HISTORY_CAPACITY, data.count, Time.sample(frame), HISTORY_SECONDS)
+        assert count > 0 && count <= data.count + 1
+        NS.add(data.frames, frame)
+        if count <= data.count {
+            History.remove(data.frames, IndexRange { start: 0, length: data.count + 1 - count })
+        }
+        data.count = count
+        state.write(data)
+    }
+}

@@ -1,0 +1,80 @@
+namespace pulse
+
+priv extern service Layer {
+    @objc("setWantsLayer:") fn backed(view: Object, value: bool)
+    @objc("layer") fn of(view: Object) -> Object
+    @objc("setMasksToBounds:") fn mask(layer: Object, value: bool)
+    @objc("addSublayer:") fn add(layer: Object, child: Object)
+    @objc("setBackgroundColor:") fn background(layer: Object, ink: Object)
+    @objc("setBorderColor:") fn border(layer: Object, ink: Object)
+    @objc("setCornerRadius:") fn radius(layer: Object, radius: f64)
+    @objc("setBorderWidth:") fn border_width(layer: Object, width: f64)
+    @objc("setOpacity:") fn opacity(layer: Object, alpha: f32)
+    @objc("CGColor") fn cg(ink: Object) -> Object
+    @objc_class("CAShapeLayer") fn shapes() -> Object
+    @objc("setStrokeColor:") fn stroke(layer: Object, ink: Object)
+    @objc("setFillColor:") fn fill(layer: Object, ink: Option<Object>)
+    @objc("setLineCap:") fn cap(layer: Object, cap: Object)
+    @c_symbol("kCALineCapRound") fn round() -> std.ffi.Ptr<Object>
+    @objc("setActions:") fn actions(layer: Object, actions: Object)
+    @objc_class("NSNull") fn nulls() -> Object
+    @objc("null") fn null(cls: Object) -> Object
+    @objc("setPath:") fn path(layer: Object, path: Option<Object>)
+    @objc("CGPath") fn cg_path(path: Object) -> Option<Object>
+    @objc("setFrameOrigin:") fn origin(view: Object, move point: Point)
+    @objc("position") fn position(layer: Object) -> Point
+    @objc("anchorPoint") fn anchor(layer: Object) -> Point
+    @objc("presentationLayer") fn presentation(layer: Object) -> Option<Object>
+    @objc("frame") fn frame(layer: Object) -> Rect
+    @objc("animationForKey:") fn animation(layer: Object, key: Object) -> Option<Object>
+    @objc("removeAnimationForKey:") fn remove(layer: Object, key: Object)
+    @objc_class("CABasicAnimation") fn basic() -> Object
+    @objc("setFromValue:") fn from(transition: Object, value: Object)
+    @objc("setToValue:") fn to(transition: Object, value: Object)
+    @objc("setKeyTimes:") fn times(animation: Object, times: Object)
+    @objc("setTimingFunction:") fn timing(animation: Object, curve: Object)
+    @objc("setTimingFunctions:") fn timings(animation: Object, curves: Object)
+    @objc_class("CAMediaTimingFunction") fn functions() -> Object
+    @objc("functionWithName:") fn function(cls: Object, name: Object) -> Object
+    @objc("functionWithControlPoints::::") fn cubic(cls: Object, a: f32, b: f32, c: f32, d: f32) -> Object
+    @c_symbol("kCAMediaTimingFunctionLinear") fn linear() -> std.ffi.Ptr<Object>
+}
+
+priv fn real(value: f64) -> Object needs { NS, Heart } { Heart.real(NS.numbers(), value) }
+
+priv fn linear() -> Object needs { Layer, std.Unsafe } {
+    Layer.function(Layer.functions(), Layer.linear().read())
+}
+
+priv fn animate(layer: Object, key: std.ffi.CStr, start: f64, end: f64, duration: f64)
+        needs { AppKit, Layer, NS, Heart, std.Unsafe } {
+    let name = text(key)
+    let change = Heart.animation(Layer.basic(), name)
+    Layer.from(change, real(start))
+    Layer.to(change, real(end))
+    Heart.duration(change, duration)
+    Layer.timing(change, linear())
+    Heart.add(layer, change, name)
+}
+
+// Move the previous sample to its new scale before the new segment enters
+// from the right. The tip follows the same cubic curve as the trace.
+priv fn advance(layer: Object, key: std.ffi.CStr, start: f64, adjusted: f64, end: f64,
+                duration: f64, resize: f64, curved: bool)
+        needs { AppKit, Layer, NS, Heart, Collections, std.Unsafe } {
+    let name = text(key)
+    let change = Heart.animation(Heart.keyframes(), name)
+    let straight = linear()
+    let edge = if curved { Layer.cubic(Layer.functions(), 0.34, 0.0, 0.66, 1.0) } else { straight }
+    if resize > 0.0 {
+        Heart.values(change, objects([real(start), real(adjusted), real(end)]))
+        Layer.times(change, objects([number(0), real(resize / duration), number(1)]))
+        Layer.timings(change, objects([straight, edge]))
+    } else {
+        Heart.values(change, objects([real(adjusted), real(end)]))
+        Layer.times(change, objects([number(0), number(1)]))
+        Layer.timings(change, objects([edge]))
+    }
+    Heart.duration(change, duration)
+    Heart.add(layer, change, name)
+}

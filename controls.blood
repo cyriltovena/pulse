@@ -1,8 +1,8 @@
 namespace pulse
 
 priv extern service Control {
-    @objc_class("PUButton") fn button() -> Object
-    @objc_class("PUMetricButton") fn metric() -> Object
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn srgb(cls: Object, r: f64, g: f64, b: f64, a: f64) -> Object
+    fn named(name: std.ffi.CStr) -> Object = "objc_getClass"
     @objc("alloc") fn alloc(cls: Object) -> Object
     @objc("initWithFrame:") fn init(obj: Object, move frame: Rect) -> Object
     @objc("addSubview:") fn add(view: Object, child: Object)
@@ -21,10 +21,6 @@ priv extern service Control {
     @objc("setAccessibilitySelected:") fn selected(view: Object, selected: bool)
     @objc_class("NSColor") fn colors() -> Object
     @objc("whiteColor") fn white(cls: Object) -> Object
-    fn color(hex: u32) -> Object = "PUColor"
-    fn accent(metric: u32) -> Object = "PUAccent"
-    fn metric_name(metric: u32) -> Object = "PULabel"
-    fn reading(metric: u32, amount: f64) -> Object = "PUValue"
 }
 
 // addSubview: retains each button. Balance alloc/init before returning its
@@ -40,17 +36,35 @@ priv fn add_button(view: Object, cls: Object, bounds: Rect, label: Object, actio
 }
 
 priv fn button(view: Object, bounds: Rect, title: std.ffi.CStr, label: std.ffi.CStr, action: std.ffi.CStr) -> Object needs { AppKit, Control } {
-    let b = add_button(view, Control.button(), bounds, text(label), action)
+    let b = add_button(view, Control.named(c"PUButton"), bounds, text(label), action)
     AppKit.title(b, text(title))
     b
 }
 
-@repr(C)
-pub struct Toolbar {
-    pub live: Object
-    pub ranges: [Object; 3]
-    pub pin: Object
-    pub metrics: [Object; 4]
+// Button arrays stay attached to their owner even when a group is hidden.
+priv fn control_group(view: Object, key: std.ffi.CStr, items: [Object]) -> Object needs { AppKit, Runtime, Collections } {
+    let group = objects(items)
+    keep(view, key, .Some(group))
+    group
+}
+
+@repr(C) @derive(Copy)
+priv struct Toolbar {
+    live: Object
+    ranges: Object
+    pin: Object
+    metrics: [Object; 4]
+}
+
+@repr(C) @derive(Copy)
+priv struct ToolbarSelection {
+    range: f64
+    metric: u32
+    hardware: bool
+    has_peak: bool
+    peak_wall: f64
+    peak_value: f64
+    agents: u64
 }
 
 priv fn time_button(view: Object, x: f64, seconds: i64, title: std.ffi.CStr,
@@ -62,15 +76,14 @@ priv fn time_button(view: Object, x: f64, seconds: i64, title: std.ffi.CStr,
 
 priv fn metric_button(view: Object, timeline: Object, key: u32, help: std.ffi.CStr) -> Object needs { AppKit, Control } {
     let bounds = rect(14.0 + key.to_f64() * 110.0, 58.0, 106.0, 95.0)
-    let b = add_button(view, Control.metric(), bounds, Control.metric_name(key), c"changeMetric:")
+    let b = add_button(view, Control.named(c"PUMetricButton"), bounds, metric_name(key), c"changeMetric:")
     Control.tag(b, key.to_i64())
     Control.timeline(b, timeline)
     Control.help(b, text(help))
     b
 }
 
-@export("pulse_toolbar")
-pub fn toolbar(move view: Object, move timeline: Object) -> Toolbar needs { AppKit, Control } {
+priv fn toolbar(view: Object, timeline: Object) -> Toolbar needs { AppKit, Control, Runtime, Collections } {
     let live = button(view, rect(112.0, 16.0, 62.0, 25.0), c"", c"Current sample", c"goLive")
     let ranges: [Object; 3] = [
         time_button(view, 251.0, 60, c"1m", c"Show up to 1 min"),
@@ -89,11 +102,10 @@ pub fn toolbar(move view: Object, move timeline: Object) -> Toolbar needs { AppK
         metric_button(view, timeline, NETWORK_KEY,
                       c"Total Wi-Fi and Ethernet traffic. Select for measured app rates and open ports.")
     ]
-    Toolbar { live, ranges, pin, metrics }
+    Toolbar { live, ranges: control_group(view, c"puRanges", ranges), pin, metrics }
 }
 
-@export("pulse_pin")
-pub fn pin(toolbar: Toolbar, pinned: bool) needs { AppKit, Control } {
+priv fn pin(toolbar: Toolbar, pinned: bool) needs { AppKit, Control } {
     Control.select(toolbar.pin, pinned)
     Control.symbol(toolbar.pin, text(if pinned { c"pin.fill" } else { c"pin" }))
     Control.label(toolbar.pin, text(if pinned { c"Unpin Pulse" } else { c"Keep Pulse open" }))
@@ -106,19 +118,27 @@ priv fn live_button(live: Object, inspecting: bool) needs { AppKit, Control } {
     Control.label(live, label)
     Control.symbol(live, text(if inspecting { c"play.fill" } else { c"circle.fill" }))
     Control.frame(live, rect(112.0, 16.0, if inspecting { 111.0 } else { 62.0 }, 25.0))
-    Control.tint(live, .Some(if inspecting { Control.white(Control.colors()) } else { Control.color(0xff97a3) }))
+    Control.tint(live, .Some(if inspecting { Control.white(Control.colors()) } else { color(0xff97a3) }))
     Control.help(live, text(if inspecting { c"Return to live data (Space)" } else { c"Live data" }))
 }
 
-@export("pulse_refresh_toolbar")
-pub fn refresh_toolbar(toolbar: Toolbar, sample: Sample, metric: u32, seconds: f64, inspecting: bool) needs { AppKit, Control } {
+priv fn refresh_toolbar(toolbar: Toolbar, mut shown: ToolbarSelection, sample: Sample, metric: u32, seconds: f64, inspecting: bool) needs { AppKit, Control, Format, NS } {
     live_button(toolbar.live, inspecting)
-    for b in toolbar.ranges { Control.select(b, Control.read_tag(b).to_f64() == seconds) }
+    // Range and metric selection change on user actions, not on every tick.
+    let first = shown.range == 0.0
+    if seconds != shown.range {
+        for i in 0..NS.count(toolbar.ranges) {
+            let b = NS.at(toolbar.ranges, i)
+            Control.select(b, Control.read_tag(b).to_f64() == seconds)
+        }
+        shown.range = seconds
+    }
     for i in 0..toolbar.metrics.len {
         let b = toolbar.metrics[i]
         let key = i.to_u32()
-        Control.value(b, .Some(Control.reading(key, metric_value(sample, key))))
-        Control.selected(b, key == metric)
+        Control.value(b, .Some(reading(key, metric_value(sample, key))))
+        if first || shown.metric != metric { Control.selected(b, key == metric) }
         Control.invalidate(b, true)
     }
+    shown.metric = metric
 }

@@ -1,0 +1,73 @@
+namespace pulse
+
+priv extern service Entry {
+    @objc("objectForInfoDictionaryKey:") fn info(bundle: Object, key: Object) -> Option<Object>
+    @objc_class("NSThread") fn threads() -> Object
+    @objc("sleepForTimeInterval:") fn pause(cls: Object, seconds: f64)
+    @objc("setActivationPolicy:") fn accessory(app: Object, policy: i64) -> bool
+    @objc("run") fn run(app: Object)
+    fn puts(bytes: std.ffi.Ptr<u8>) -> i32 = "puts"
+}
+
+priv fn version() -> u8 needs { AppKit, NS, Heart, Entry, Filter } {
+    let bundle = Heart.bundle(Heart.bundles())
+    let value = Entry.info(bundle, text(c"CFBundleShortVersionString")) ?? return 1
+    if NS.length(value) == 0 { return 1 }
+    let _ = Entry.puts(NS.string_bytes(Filter.append(text(c"Pulse "), value)))
+    0
+}
+
+priv fn sample_command() -> u8
+        needs { Runtime, AppKit, Entry, Timer, Time, Rows, NS, Surface, Inspector, Chart, Cores, Collections, Format } {
+    let sampler = Runtime.new(Runtime.named(c"PUSampler"))
+    defer Runtime.release(sampler)
+    if Timer.read(sampler) is .None { return 1 }
+    Entry.pause(Entry.threads(), 1.0)
+    let frame = Timer.read(sampler) ?? return 1
+    let sample = Time.sample(frame)
+    let summary = join([text(c"CPU "), reading(CPU_KEY, sample.cpu), text(c"  Memory "), reading(MEMORY_KEY, sample.memory),
+                        text(c"  GPU "), reading(GPU_KEY, sample.gpu), text(c"  Network ↓ "), reading(NETWORK_KEY, sample.down),
+                        text(c" ↑ "), reading(NETWORK_KEY, sample.up), text(c"  Processes "), decimal(Surface.visible(frame)),
+                        text(c"/"), decimal(Surface.total(frame))])
+    let _ = Entry.puts(NS.string_bytes(summary))
+    let ports = text(c"—")
+    if Rows.sockets(frame) is .Some(sockets) {
+        let n = NS.count(Rows.ports(sockets))
+        if n != 0 || Surface.checked(sockets) != 0 { ports = decimal(n) }
+    }
+    let measured = if Inspector.traffic(frame) is .Some(rates) { NS.count(rates) } else { 0 }
+    let cpu = Cores.total(frame)
+    let idle = if sample.cpu < 0.0 { -1.0 } else { 100.0 - sample.cpu }
+    let detail = join([decimal(processor_count()), text(c" cores  User "), share(cpu.user), text(c"  System "),
+                       share(cpu.system), text(c"  Idle "), share(idle), text(c"  "), ports, text(c" ports  "),
+                       decimal(measured), text(c" processes with network rates")])
+    let _ = Entry.puts(NS.string_bytes(detail))
+    if sample.cpu < 0.0 { 1 } else { 0 }
+}
+
+// Keep the delegate alive across AppKit's event loop. NSApplication's
+// delegate property does not retain it.
+priv fn run_application() -> u8 needs { Runtime, Entry, Application, Table } {
+    let application = app()
+    let _ = Entry.accessory(application, 1)
+    let delegate = Runtime.new(Runtime.named(c"Pulse"))
+    defer Runtime.release(delegate)
+    Table.delegate(application, delegate)
+    Entry.run(application)
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Runtime, AppKit, Entry, Chart, NS, Heart, Filter, Launcher, Timer, Time, Rows, Surface, Inspector, Cores,
+              Collections, Format, Application, Table, Search, Buttons, Tiles, Device, Target, Sockets, Sampler, History,
+              Timeline, Status, Accelerator, Docker, Nettop, RankingView, Identity, Frame, Review, Cells, Dashboard, Navigation, Panel } {
+        let pool = Runtime.push()
+        defer Runtime.pop(pool)
+        let args = Launcher.arguments(Chart.info(Chart.info_class()))
+        let single = NS.count(args) == 2
+        if single && AppKit.equal(NS.at(args, 1), text(c"--version")) { return version() }
+        if !register_classes() { return 1 }
+        if single && AppKit.equal(NS.at(args, 1), text(c"--sample")) { return sample_command() }
+        run_application()
+    }
+}

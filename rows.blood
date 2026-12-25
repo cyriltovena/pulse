@@ -1,0 +1,281 @@
+namespace pulse
+
+// Keep AppKit's locale-aware string search. Numeric comparisons and grouping
+// run on one snapshot. No object here outlives the table's owner array.
+priv extern service Rows {
+    @objc("name") fn name(row: Object) -> Object
+    @objc("identifier") fn identifier(box: Object) -> Object
+    @objc("bundleID") fn bundle(process: Object) -> Option<Object>
+    @objc("agent") fn agent(process: Object) -> Option<Object>
+    @objc("usage") fn usage(process: Object) -> Process
+    @objc("processMatching:") fn process(frame: Object, move identity: Process) -> Option<Object>
+    @objc("ownerOfPort:") fn owner(frame: Object, port: Object) -> Option<Object>
+    @objc("sockets") fn sockets(frame: Object) -> Option<Object>
+    @objc("ports") fn ports(sample: Object) -> Object
+    @objc("number") fn port(port: Object) -> u16
+    @objc("udp") fn udp(port: Object) -> bool
+    @objc("binding") fn binding(port: Object) -> u8
+    @objc("graphics") fn graphics(frame: Object) -> Option<Object>
+    @objc("owners") fn owners(graphics: Object) -> Object
+    @objc("millisecondsPerSecond") fn gpu(usage: Object) -> f64
+    @objc("pid") fn pid(usage: Object) -> u32
+    @objc("start") fn start(usage: Object) -> u64
+    @objc("docker") fn docker(frame: Object) -> Option<Object>
+    @objc("rows") fn rates(sample: Object) -> std.ffi.Ptr<Traffic>
+    @objc("rows") fn boxes(sample: Object) -> Object
+    @objc("cpu") fn cpu(box: Object) -> f64
+    @objc("memory") fn memory(box: Object) -> f64
+    @objc("dataWithBytes:length:") fn copy(cls: Object, @ptr items: [DetailRow], size: u64) -> Object
+}
+
+@repr(C) @derive(Copy)
+pub struct DetailRow {
+    pub owner: Object
+    pub item: Object
+    pub down: f64
+    pub up: f64
+    pub tasks: u64
+    pub level: f64
+    pub pid: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct DetailList {
+    pub data: Object
+    pub owners: Object
+    pub maximum: f64
+}
+
+priv fn detail(owner: Option<Object>, item: Option<Object>, level: f64, pid: u32) -> DetailRow {
+    // An unavailable owner or item has a zero handle.
+    DetailRow { owner: owner ?? Object { raw: 0 }, item: item ?? Object { raw: 0 },
+                level, pid, down: 0.0, up: 0.0, tasks: 0 }
+}
+
+priv fn process_key(pid: u32, start: u64) -> Process {
+    Process { pid, start, parent: 0, parent_index: std.u32.MAX, agent: 0, ticks: 0, memory: 0, cpu: -1.0 }
+}
+
+priv fn label_matches(name: Object, agent: Option<Object>, pid: u32, query: Object) -> bool needs { NS } {
+    NS.matches(name, query) || (agent is .Some(label) && NS.matches(label, query)) ||
+        NS.contains(decimal(pid.to_u64()), query)
+}
+
+priv fn process_matches(owner: Object, pid: u32, query: Object) -> bool needs { Rows, NS } {
+    NS.length(query) == 0 || label_matches(Rows.name(owner), Rows.agent(owner), pid, query)
+}
+
+priv fn protocol_name(udp: bool) -> Object needs { AppKit } {
+    text(if udp { c"UDP" } else { c"TCP" })
+}
+
+priv fn binding_name(scope: u8) -> Object needs { AppKit } {
+    text(match scope {
+        0 => c"Loopback"
+        1 => c"All IPs"
+        _ => c"One IP"
+    })
+}
+
+@export("pulse_port_type")
+pub fn port_type(move port: Object) -> Object needs { AppKit, Rows } { protocol_name(Rows.udp(port)) }
+
+priv fn port_scope(move port: Object) -> Object needs { AppKit, Rows } { binding_name(Rows.binding(port)) }
+
+@derive(Copy)
+priv enum PortTerm {
+    Port(Object)
+    PID(Object)
+    Search { term: Object, tcp: bool, udp: bool, bindings: [bool; 3] }
+}
+
+// Localized comparisons are expensive. Match the fixed protocol and
+// binding labels once per term, independent of the number of open ports.
+priv fn port_terms(query: Object) -> Vec<PortTerm> needs { AppKit, NS } {
+    let terms = Vec.new<PortTerm>()
+    if NS.length(query) == 0 { return terms }
+    let parts = NS.split(NS.lower(query), NS.whitespace(NS.charsets()))
+    for i in 0..NS.count(parts) {
+        let term = NS.at(parts, i)
+        if NS.length(term) == 0 { continue }
+        if NS.prefix(term, text(c":")) { terms.push(.Port(NS.from(term, 1))) }
+        else if NS.prefix(term, text(c"pid:")) { terms.push(.PID(NS.from(term, 4))) }
+        else {
+            terms.push(.Search { term, tcp: NS.matches(protocol_name(false), term), udp: NS.matches(protocol_name(true), term),
+                bindings: [NS.matches(binding_name(0), term), NS.matches(binding_name(1), term), NS.matches(binding_name(2), term)] })
+        }
+    }
+    terms
+}
+
+priv fn port_matches(owner: Object, port: Object, terms: [PortTerm]) -> bool needs { AppKit, NS, Rows } {
+    if terms.is_empty() { return true }
+    let pid = Rows.usage(owner).pid
+    let label = decimal(Rows.port(port).to_u64())
+    for item in terms {
+        let found = match item {
+            .Port(value) => AppKit.equal(label, value)
+            .PID(value) => AppKit.equal(decimal(pid.to_u64()), value)
+            .Search { term, tcp, udp, bindings } =>
+                (if Rows.udp(port) { udp } else { tcp }) || bindings[std.num.min(Rows.binding(port).to_u64(), 2)] ||
+                process_matches(owner, pid, term) || NS.contains(label, term)
+        }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn port_rows(frame: Object, scope: i64, query: Object, mut out: Vec<DetailRow>) needs { AppKit, NS, Rows } {
+    let .Some(sockets) = Rows.sockets(frame) else { return }
+    let ports = Rows.ports(sockets)
+    let terms = port_terms(query)
+    for i in 0..NS.count(ports) {
+        let port = NS.at(ports, i)
+        if (scope == PORTS + 1 && Rows.udp(port)) || (scope == PORTS + 2 && !Rows.udp(port)) { continue }
+        let .Some(owner) = Rows.owner(frame, port) else { continue }
+        if !port_matches(owner, port, terms) { continue }
+        out.push(detail(.Some(owner), .Some(port), Rows.port(port).to_f64(), 0))
+    }
+}
+
+priv fn gpu_rows(frame: Object, scope: i64, query: Object, cpu: bool, mut out: Vec<DetailRow>) needs { NS, Rows } {
+    let .Some(graphics) = Rows.graphics(frame) else { return }
+    let clients = NS.values(Rows.owners(graphics))
+    for i in 0..NS.count(clients) {
+        let usage = NS.at(clients, i)
+        let time = Rows.gpu(usage)
+        if scope == GPU_ALL + 1 && time <= 0.0 { continue }
+        let pid = Rows.pid(usage)
+        let start = Rows.start(usage)
+        let owner: Option<Object> = if start == 0 { .None } else { Rows.process(frame, process_key(pid, start)) }
+        let level = if cpu { -1.0 } else { time }
+        if owner is .Some(process) {
+            if scope == GPU_ALL + 2 && Rows.agent(process) is .None { continue }
+            if !process_matches(process, pid, query) { continue }
+            if cpu { level = Rows.usage(process).cpu }
+        } else {
+            if scope == GPU_ALL + 2 { continue }
+            if NS.length(query) != 0 && !NS.matches(Rows.name(usage), query) &&
+                    !NS.contains(decimal(pid.to_u64()), query) { continue }
+        }
+        out.push(detail(owner, .Some(usage), level, pid))
+    }
+}
+
+priv fn container_rows(frame: Object, query: Object, memory: bool, mut out: Vec<DetailRow>) needs { NS, Rows } {
+    let .Some(docker) = Rows.docker(frame) else { return }
+    let boxes = Rows.boxes(docker)
+    for i in 0..NS.count(boxes) {
+        let box = NS.at(boxes, i)
+        if NS.length(query) != 0 && !NS.matches(Rows.name(box), query) &&
+                !NS.matches(Rows.identifier(box), query) { continue }
+        let level = if memory { Rows.memory(box) } else { Rows.cpu(box) }
+        out.push(detail(.None, .Some(box), level, 0))
+    }
+}
+
+// Use the bundle ID only. Two executables can share a name and belong to
+// unrelated apps. A match on a single helper includes the entire app total.
+priv fn transfer_rows(frame: Object, apps: bool, bundle: Option<Object>, query: Object,
+                      upload: bool, mut out: Vec<DetailRow>) needs { AppKit, NS, Rows, Inspector, std.Unsafe } {
+    let sample = Inspector.traffic(frame) ?? return
+    let count = NS.count(sample)
+    if count == 0 { return }
+    let rates = Rows.rates(sample)
+    let groups: Option<Object> = if apps { .Some(dictionary()) } else { .None }
+    let visible = Vec.new<bool>()
+    for pos in 0..count {
+        let rate = rates.read_at(pos)
+        let .Some(owner) = Rows.process(frame, process_key(rate.pid, rate.start)) else { continue }
+        let key = Rows.bundle(owner)
+        if bundle is .Some(selected) {
+            let .Some(id) = key else { continue }
+            if !AppKit.equal(selected, id) { continue }
+        }
+        let i = out.len()
+        if groups is .Some(map) && key is .Some(id) && NS.length(id) != 0 {
+            if NS.get(map, id) is .Some(index) { i = NS.unsigned(index) }
+            else { NS.put(map, number(i), id) }
+        }
+        if i == out.len() {
+            out.push(detail(.Some(owner), .None, 0.0, rate.pid))
+            visible.push(false)
+        }
+        out[i].tasks += 1
+        out[i].down += rate.down
+        out[i].up += rate.up
+        if process_matches(owner, rate.pid, query) { visible[i] = true }
+    }
+    let kept: u64 = 0
+    for i in 0..out.len() {
+        if visible[i] {
+            let item = out[i]
+            out[kept] = item
+            out[kept].level = if upload { item.up } else { item.down }
+            kept += 1
+        }
+    }
+    while out.len() > kept { let _ = out.pop() catch { NotFound => break } }
+}
+
+priv fn detail_compare(x: f64, y: f64, ascending: bool) -> Ordering {
+    if x == y { return .Equal }
+    if x < 0.0 { return .Greater }
+    if y < 0.0 { return .Less }
+    if (x < y) == ascending { .Less } else { .Greater }
+}
+
+priv fn details(source: Option<Object>, scope: i64, order: ListOrder, upload: bool, filter: Option<Object>,
+               selected: Option<Object>) -> DetailList needs { NS, AppKit, Rows, Inspector, std.Unsafe } {
+    let query = filter ?? text(c"")
+    let rows = Vec.new<DetailRow>()
+    let owners = array()
+    if source is .Some(frame) {
+        NS.add(owners, frame)
+        match group(scope) {
+            .Traffic => transfer_rows(frame, scope == TRAFFIC_APPS, selected, query, upload, mut rows)
+            .Graphics => gpu_rows(frame, scope, query, order.metric == CPU_KEY, mut rows)
+            .Ports => port_rows(frame, scope, query, mut rows)
+            .Processes => if scope == DOCKER { container_rows(frame, query, order.metric == MEMORY_KEY, mut rows) }
+        }
+    }
+    rows.sort_by { a, b =>
+        let cmp = detail_compare(a.level, b.level, order.ascending)
+        if !(cmp is .Equal) { cmp }
+        else if scope == DOCKER { NS.compare(Rows.name(a.item), Rows.name(b.item)).cmp(0) }
+        else {
+            let other = if upload { detail_compare(a.down, b.down, order.ascending) }
+                        else { detail_compare(a.up, b.up, order.ascending) }
+            if other is .Equal { a.pid.cmp(b.pid) } else { other }
+        }
+    }
+    let maximum: f64 = 0.0
+    for row in rows {
+        if row.owner.raw != 0 { NS.add(owners, row.owner) }
+        maximum = std.num.max(maximum, row.level)
+    }
+    let data = Rows.copy(NS.data(), rows, rows.len() * std.mem.size_of<DetailRow>())
+    DetailList { data, owners, maximum }
+}
+
+priv fn meter(row: DetailRow, maximum: f64) -> f64 {
+    if maximum <= 0.0 || row.level < 0.0 { return -1.0 }
+    (102.0 * std.num.min(1.0, row.level / maximum)).round() / 2.0
+}
+
+test "meter widths round to half points and preserve gaps" {
+    assert meter(detail(.None, .None, -1.0, 0), 100.0) == -1.0
+    assert meter(detail(.None, .None, 1.0, 0), 0.0) == -1.0
+    assert meter(detail(.None, .None, 50.0, 0), 100.0) == 25.5
+    assert meter(detail(.None, .None, 120.0, 0), 100.0) == 51.0
+}
+
+test "missing measurements sort last in both directions" {
+    for asc in [true, false] {
+        assert detail_compare(-1.0, 0.0, asc) is .Greater
+        assert detail_compare(0.0, -1.0, asc) is .Less
+        assert detail_compare(-1.0, -1.0, asc) is .Equal
+    }
+    assert detail_compare(1.0, 2.0, true) is .Less
+    assert detail_compare(1.0, 2.0, false) is .Greater
+}

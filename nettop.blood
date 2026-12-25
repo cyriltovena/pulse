@@ -1,0 +1,275 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct PollFD { pub fd: i32, pub events: i16, pub returned: i16 }
+
+@repr(C) @derive(Copy)
+priv struct Monitor {
+    input: i32
+    pid: i32
+    retry: f64
+    offset: f64
+    stale: u32
+}
+
+priv extern service Nettop {
+    fn pipe(@ptr mut pair: [i32]) -> i32 = "pipe"
+    fn close(fd: i32) -> i32 = "close"
+    fn actions(mut files: u64) -> i32 = "posix_spawn_file_actions_init"
+    fn free_actions(mut files: u64) -> i32 = "posix_spawn_file_actions_destroy"
+    fn redirect(mut files: u64, fd: i32, target: i32) -> i32 = "posix_spawn_file_actions_adddup2"
+    fn open(mut files: u64, fd: i32, path: std.ffi.CStr, flags: i32, mode: u16) -> i32 = "posix_spawn_file_actions_addopen"
+    fn attributes(mut attrs: u64) -> i32 = "posix_spawnattr_init"
+    fn free_attributes(mut attrs: u64) -> i32 = "posix_spawnattr_destroy"
+    fn flags(mut attrs: u64, flags: i16) -> i32 = "posix_spawnattr_setflags"
+    fn defaults(mut attrs: u64, @ptr signals: [u32]) -> i32 = "posix_spawnattr_setsigdefault"
+    fn mask(mut attrs: u64, @ptr signals: [u32]) -> i32 = "posix_spawnattr_setsigmask"
+    fn spawn(mut pid: i32, name: std.ffi.CStr, mut files: u64, mut attrs: u64, @ptr args: [u64], @ptr env: [u64]) -> i32 = "posix_spawn"
+    fn control(fd: i32, key: i32, ...value: i32) -> i32 = "fcntl"
+    fn wait(pid: i32, status: u64, options: i32) -> i32 = "waitpid"
+    fn error() -> std.ffi.Ptr<i32> = "__error"
+    fn poll(mut fd: PollFD, count: u32, timeout: i32) -> i32 = "poll"
+    fn read(fd: i32, @ptr mut bytes: [u8], length: u64) -> i64 = "read"
+    fn local(@ptr unix: [i64], mut result: LocalClock) -> u64 = "localtime_r"
+    fn decode(bytes: std.ffi.Ptr<u8>, size: u64, rows: std.ffi.Ptr<Process>, count: u64, clock: LocalClock,
+              fraction: f64, out: std.ffi.MutPtr<NetCounter>, capacity: u64) -> Report = "pulse_decode_report"
+    fn rates(before: Option<std.ffi.Ptr<NetCounter>>, n: u64, now: std.ffi.MutPtr<NetCounter>, m: u64,
+             seconds: f64, out: std.ffi.MutPtr<Traffic>, capacity: u64) -> u64 = "pulse_traffic"
+    @objc("interfaceType") fn interface(reader: Object) -> std.ffi.CStr
+    @objc("readReport") fn report(reader: Object) -> Option<Object>
+    @objc("stop") fn stop(reader: Object)
+    @objc("appendBytes:length:") fn append(data: Object, @ptr bytes: [u8], count: u64)
+    @objc("bytes") fn traffic(data: Object) -> Option<std.ffi.Ptr<Traffic>>
+    @objc("bytes") fn previous(data: Object) -> Option<std.ffi.Ptr<NetCounter>>
+    @objc("mutableBytes") fn counters(data: Object) -> std.ffi.MutPtr<NetCounter>
+    @objc("mutableBytes") fn output(data: Object) -> std.ffi.MutPtr<Traffic>
+    @objc("initWithData:") fn sample(obj: Object, data: Object) -> Object
+    @c_symbol("pu_reap") fn reap() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("pu_init_traffic") fn init_traffic() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
+    @c_symbol("pu_traffic_count") fn traffic_count() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_traffic_rows") fn rows() -> std.ffi.CFn<fn(Object, Selector) -> Option<std.ffi.Ptr<Traffic>>>
+    @c_symbol("pu_rates_for") fn rates_for() -> std.ffi.CFn<fn(Object, Selector, move Process) -> Traffic>
+    @c_symbol("pu_interface_type") fn interface_type() -> std.ffi.CFn<fn(Object, Selector) -> std.ffi.CStr>
+    @c_symbol("pu_start_monitor") fn start_monitor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_stop_monitor") fn stop_monitor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_close_monitor") fn close_monitor() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_read_report") fn read_report() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_read_traffic") fn read_traffic() -> std.ffi.CFn<fn(Object, Selector, Option<std.ffi.Ptr<Process>>, u64, f64, f64) -> Option<Object>>
+}
+
+priv fn register_traffic() needs { Runtime, AppKit, Nettop } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUTrafficSample", 0)
+    method(cls, c"initWithData:", Nettop.init_traffic().raw(), c"@@:@")
+    method(cls, c"count", Nettop.traffic_count().raw(), c"Q@:")
+    method(cls, c"rows", Nettop.rows().raw(), c"r^{pulse_Traffic=ddQI}@:")
+    method(cls, c"ratesFor:", Nettop.rates_for().raw(), c"{pulse_Traffic=ddQI}@:{pulse_Process=IIQQQdII}")
+    Runtime.register(cls)
+
+    cls = Runtime.subclass(Runtime.object(), c"PUTrafficReader", 0)
+    add_storage<Monitor>(cls, c"_puMonitor")
+    method(cls, c"interfaceType", Nettop.interface_type().raw(), c"*@:")
+    method(cls, c"startIfNeeded", Nettop.start_monitor().raw(), c"v@:")
+    method(cls, c"stop", Nettop.stop_monitor().raw(), c"v@:")
+    method(cls, c"dealloc", Nettop.close_monitor().raw(), c"v@:")
+    method(cls, c"readReport", Nettop.read_report().raw(), c"@@:")
+    method(cls, c"read:count:wall:seconds:", Nettop.read_traffic().raw(), c"@@:r^{pulse_Process=IIQQQdII}Qdd")
+    register_record(cls, c"_puMonitor")
+}
+
+@c_fn("pu_init_traffic")
+pub fn init_traffic(this: Object, cmd: Selector, data: Object) -> Option<Object> {
+    provide { Runtime, AppKit } {
+        let obj = Runtime.init(this, Runtime.named(c"PUTrafficSample")) ?? return .None
+        keep(obj, c"puRates", .Some(data))
+        .Some(obj)
+    }
+}
+
+@c_fn("pu_traffic_rows")
+pub fn traffic_rows(this: Object, cmd: Selector) -> Option<std.ffi.Ptr<Traffic>> {
+    provide { Runtime, AppKit, Nettop } {
+        let data = get(this, c"puRates") ?? return .None
+        Nettop.traffic(data)
+    }
+}
+
+@c_fn("pu_traffic_count")
+pub fn traffic_count(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, AppKit, NS } {
+        let data = get(this, c"puRates") ?? return 0
+        NS.length(data) / std.mem.size_of<Traffic>()
+    }
+}
+
+@c_fn("pu_rates_for")
+pub fn rates_for(this: Object, cmd: Selector, move process: Process) -> Traffic {
+    provide { Runtime, AppKit, Nettop, NS, std.Unsafe } {
+        let missing = Traffic { down: -1.0, up: -1.0, pid: 0, start: 0 }
+        let data = get(this, c"puRates") ?? return missing
+        let rates = Nettop.traffic(data) ?? return missing
+        for i in 0..NS.length(data) / std.mem.size_of<Traffic>() {
+            let item = rates.read_at(i)
+            if item.pid == process.pid && item.start == process.start { return item }
+            if item.pid > process.pid { break }
+        }
+        missing
+    }
+}
+
+@c_fn("pu_interface_type")
+pub fn interface_type(this: Object, cmd: Selector) -> std.ffi.CStr { c"external" }
+
+// A worker must not fork while AppKit holds Objective-C runtime locks.
+// Spawn directly with only the three standard descriptors and a fixed environment.
+priv fn spawn_nettop(output: i32, interface: std.ffi.CStr) -> i32 needs { Nettop } {
+    let files: u64 = 0
+    if Nettop.actions(mut files) != 0 { return -1 }
+    defer { let _ = Nettop.free_actions(mut files) }
+    if Nettop.redirect(mut files, output, 1) != 0 ||
+       Nettop.open(mut files, 0, c"/dev/null", 0, 0) != 0 ||
+       Nettop.open(mut files, 2, c"/dev/null", 1, 0) != 0 { return -1 }
+
+    let attrs: u64 = 0
+    if Nettop.attributes(mut attrs) != 0 { return -1 }
+    defer { let _ = Nettop.free_attributes(mut attrs) }
+    // CLOEXEC_DEFAULT | SETSIGDEF | SETSIGMASK. Even if the worker blocks
+    // SIGPIPE, nettop must exit on its next write when Pulse closes the pipe.
+    if Nettop.flags(mut attrs, 0x400c) != 0 || Nettop.defaults(mut attrs, [0x1000]) != 0 ||
+       Nettop.mask(mut attrs, [0]) != 0 { return -1 }
+
+    let args = [c"/usr/bin/nettop".as_ptr(), c"-P".as_ptr(), c"-n".as_ptr(), c"-x".as_ptr(),
+                c"-t".as_ptr(), interface.as_ptr(), c"-s".as_ptr(), c"1".as_ptr(),
+                c"-J".as_ptr(), c"bytes_in,bytes_out".as_ptr(), c"-L".as_ptr(), c"0".as_ptr(), 0]
+    // Darwin stdio line buffering keeps small reports current without a pseudo-terminal.
+    let env = [c"LANG=C".as_ptr(), c"TERM=dumb".as_ptr(), c"PATH=/usr/bin:/bin".as_ptr(), c"STDBUF1=L".as_ptr(), 0]
+    let pid: i32 = -1
+    if Nettop.spawn(mut pid, c"/usr/bin/nettop", mut files, mut attrs, args, env) != 0 { return -1 }
+    pid
+}
+
+priv fn start_nettop(mut input: i32, interface: std.ffi.CStr) -> i32 needs { Nettop } {
+    let pair: [i32; 2] = [-1, -1]
+    if Nettop.pipe(mut pair) != 0 { return -1 }
+    defer { let _ = Nettop.close(pair[1]) }
+    let pid = if Nettop.control(pair[0], 2, 1) == 0 { spawn_nettop(pair[1], interface) } else { -1 }
+    if pid > 0 { input = pair[0] } else { let _ = Nettop.close(pair[0]) }
+    pid
+}
+
+@c_fn("pu_start_monitor")
+pub fn start_monitor(this: Object, cmd: Selector) {
+    provide { Runtime, Nettop, Chart, std.Unsafe } {
+        let data = record_data<Monitor>(this)
+        let state = data.read()
+        let now = uptime()
+        if state.pid > 0 || now < state.retry { return }
+        state.retry = now + 15.0
+        state.stale = 0
+        state.pid = start_nettop(mut state.input, Nettop.interface(this))
+        data.write(state)
+    }
+}
+
+@c_fn("pu_reap")
+pub fn reap(child: u64) {
+    provide { Nettop, std.Unsafe } {
+        while Nettop.wait(child.to_i32(), 0, 0) < 0 && Nettop.error().read() == 4 {}
+    }
+}
+
+priv fn close_monitor_pipe(reader: Object) needs { Runtime, AppKit, Nettop, Queue, std.Unsafe } {
+    let data = record_data<Monitor>(reader)
+    let state = data.read()
+    if state.pid <= 0 { return }
+    let _ = Nettop.close(state.input)
+    let child = state.pid
+    state.pid = 0
+    data.write(state)
+    keep(reader, c"puPrevious", .None)
+    Queue.submit(Queue.global(17, 0), child.to_u64(), Nettop.reap())
+}
+
+@c_fn("pu_stop_monitor")
+pub fn stop_monitor(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, Nettop, Queue, std.Unsafe } { close_monitor_pipe(this) }
+}
+
+@c_fn("pu_close_monitor")
+pub fn close_monitor(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, Nettop, Queue, std.Unsafe } {
+        close_monitor_pipe(this)
+        Runtime.dealloc(this, Runtime.named(c"PUTrafficReader"))
+    }
+}
+
+@c_fn("pu_read_report")
+pub fn read_report(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, Nettop, NS, Registry, std.Unsafe } {
+        let state = record_data<Monitor>(this).read()
+        if state.pid <= 0 { return .None }
+        let report = NS.empty_data(NS.buffers())
+        let stream = PollFD { fd: state.input, events: 1, returned: 0 }
+        let bytes: [u8; 4096] = [0; 4096]
+        // Wait on the worker only. Drain a burst until its last full line.
+        while Nettop.poll(mut stream, 1, if NS.length(report) > 0 { 3 } else { 100 }) > 0 {
+            let n = Nettop.read(state.input, mut bytes, 4096)
+            if n <= 0 || NS.length(report) + n.to_u64() > 262144 {
+                Nettop.stop(this)
+                return .None
+            }
+            Nettop.append(report, bytes, n.to_u64())
+        }
+        let size = NS.length(report)
+        if size == 0 || Registry.bytes(report).read_at(size - 1) != '\n' { return .None }
+        .Some(report)
+    }
+}
+
+priv fn parse_traffic(bytes: Object, rows: std.ffi.Ptr<Process>, n: u64, wall: f64, current: Object) -> Report
+        needs { Nettop, Registry, NS } {
+    let local = LocalClock { hour: 0, minute: 0, second: 0, calendar: [0; 7], zone: [0; 2] }
+    let unix = wall.to_i64()
+    if Nettop.local([unix], mut local) == 0 || NS.length(bytes) == 0 {
+        return Report { count: 0, offset: 0.0, stamped: false }
+    }
+    // A row needs a full 16-byte timestamp and at least ".1,0,0,".
+    let capacity = NS.length(bytes) / 23 + 1
+    NS.resize_data(current, capacity * std.mem.size_of<NetCounter>())
+    Nettop.decode(Registry.bytes(bytes), NS.length(bytes), rows, n, local, wall - unix.to_f64(), Nettop.counters(current), capacity)
+}
+
+@c_fn("pu_read_traffic")
+pub fn read_traffic(this: Object, cmd: Selector, rows: Option<std.ffi.Ptr<Process>>, n: u64, wall: f64, seconds: f64) -> Option<Object> {
+    provide { Runtime, AppKit, Nettop, Registry, NS, std.Unsafe } {
+        let bytes = Nettop.report(this)
+        let current = NS.empty_data(NS.buffers())
+        let report = if bytes is .Some(body) && rows is .Some(records) && n > 0 {
+            parse_traffic(body, records, n, wall, current)
+        } else { Report { count: 0, offset: 0.0, stamped: false } }
+        let data = record_data<Monitor>(this)
+        let state = data.read()
+        // Restart only on repeated stale timestamps, not on valid empty reports.
+        let stale = report.stamped && report.offset.abs() > 0.3
+        state.stale = if stale { state.stale + 1 } else { 0 }
+        if report.count == 0 {
+            data.write(state)
+            if state.stale == 2 { Nettop.stop(this) }
+            keep(this, c"puPrevious", .None)
+            return .None
+        }
+        let interval = seconds + report.offset - state.offset
+        let duration = if seconds == 0.0 || interval <= 0.0 || interval > GAP_SECONDS { 0.0 } else { interval }
+        let (before, prior_count): (Option<std.ffi.Ptr<NetCounter>>, u64) = if get(this, c"puPrevious") is .Some(buffer) {
+            (Nettop.previous(buffer), NS.length(buffer) / std.mem.size_of<NetCounter>())
+        } else { (.None, 0) }
+        let rates = NS.buffer(NS.buffers(), report.count * std.mem.size_of<Traffic>())
+        let measured = Nettop.rates(before, prior_count, Nettop.counters(current), report.count,
+                                    duration, Nettop.output(rates), report.count)
+        state.offset = report.offset
+        data.write(state)
+        keep(this, c"puPrevious", .Some(current))
+        NS.resize_data(rates, measured * std.mem.size_of<Traffic>())
+        let sample = Nettop.sample(Runtime.alloc(Runtime.named(c"PUTrafficSample")), rates)
+        .Some(Runtime.autorelease(sample))
+    }
+}

@@ -1,0 +1,84 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct AuditToken { words: [u32; 8] }
+
+priv const SYSTEM_PROCESS: u32 = 1
+priv const EXITING_PROCESS: u32 = 4
+priv const TASK_AUDIT_TOKEN: u32 = 15
+priv const NO_PROCESS: i32 = 3
+
+priv extern service Target {
+    fn task_name(self_task: u32, pid: i32, mut port: u32) -> i32 = "task_name_for_pid"
+    fn token(task: u32, flavor: u32, mut token: AuditToken, mut count: u32) -> i32 = "task_info"
+    fn signal(mut token: AuditToken, signal: i32) -> i32 = "proc_signal_with_audittoken"
+    @c_symbol("pu_init_process_target") fn init_process_target() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
+    @c_symbol("pu_stop_forced") fn stop_forced() -> std.ffi.CFn<fn(Object, Selector, bool) -> i32>
+}
+
+priv fn register_target() needs { Runtime, AppKit, Target } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUProcessTarget", 0)
+    add_storage<AuditToken>(cls, c"_puAuditToken")
+    method(cls, c"initWithProcess:", Target.init_process_target().raw(), c"@@:@")
+    method(cls, c"process", Runtime.property().raw(), c"@@:")
+    method(cls, c"stopForced:", Target.stop_forced().raw(), c"i@:B")
+    Runtime.register(cls)
+}
+
+@export("pulse_target_matches")
+pub fn test_target_matches(row: Process, caller: i32, uid: u32, info: BSDInfo, usage: ResourceUsage) -> bool {
+    target_matches(row, caller, uid, info, usage)
+}
+
+priv fn target_matches(row: Process, caller: i32, uid: u32, info: BSDInfo, usage: ResourceUsage) -> bool {
+    row.pid > 1 && row.pid <= 0x7fff_ffff && row.pid != caller.to_u32() && uid != 0 && row.start != 0 &&
+    info.pid == row.pid && info.uid == uid && info.real_uid == uid &&
+    (info.flags & (SYSTEM_PROCESS | EXITING_PROCESS)) == 0 && usage.start == row.start
+}
+
+priv fn matches_user(row: Process) -> bool needs { Darwin } {
+    if row.pid <= 1 || row.pid > 0x7fff_ffff { return false }
+    let pid = row.pid.to_i32()
+    let info = process_info(pid) ?? return false
+    let usage = process_usage(pid) ?? return false
+    target_matches(row, Darwin.pid(), Darwin.uid(), info, usage)
+}
+
+priv fn audit_token(row: Process) -> Option<AuditToken> needs { Darwin, Target, std.Unsafe } {
+    if !matches_user(row) { return .None }
+    let task = Darwin.task().read()
+    let port: u32 = 0
+    if Target.task_name(task, row.pid.to_i32(), mut port) != 0 { return .None }
+    let token = AuditToken { words: [0; 8] }
+    let count: u32 = 8
+    let result = Target.token(port, TASK_AUDIT_TOKEN, mut token, mut count)
+    let _ = Darwin.drop_port(task, port)
+    if result != 0 || count != 8 || !matches_user(row) { return .None }
+    .Some(token)
+}
+
+@c_fn("pu_init_process_target")
+pub fn init_process_target(this: Object, cmd: Selector, process: Object) -> Option<Object> {
+    provide { Runtime, AppKit, Rows, Darwin, Target, std.Unsafe } {
+        let target = Runtime.init(this, Runtime.named(c"PUProcessTarget")) ?? return .None
+        let .Some(token) = audit_token(Rows.usage(process)) else {
+            Runtime.release(target)
+            return .None
+        }
+        storage<AuditToken>(target, c"_puAuditToken").write(token)
+        keep(target, c"process", .Some(process))
+        .Some(target)
+    }
+}
+
+@c_fn("pu_stop_forced")
+pub fn stop_forced(this: Object, cmd: Selector, force: bool) -> i32 {
+    provide { Runtime, AppKit, Rows, Darwin, Target, std.Unsafe } {
+        let process = get(this, c"process") ?? return NO_PROCESS
+        if !matches_user(Rows.usage(process)) { return NO_PROCESS }
+        // The kernel checks the PID version at delivery, including an exit
+        // after the last identity check. Never fall back to a bare PID.
+        let token = storage<AuditToken>(this, c"_puAuditToken").read()
+        Target.signal(mut token, if force { 9 } else { 15 })
+    }
+}

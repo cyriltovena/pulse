@@ -1,0 +1,74 @@
+namespace pulse
+
+priv extern service NS {
+    @objc("initWithBytes:length:encoding:") fn decode(obj: Object, @ptr bytes: [u8], length: u64, encoding: u64) -> Option<Object>
+    @objc_class("NSMutableArray") fn arrays() -> Object
+    @objc("array") fn array(cls: Object) -> Object
+    @objc("addObject:") fn add(array: Object, value: Object)
+    @objc("objectAtIndex:") fn at(array: Object, index: u64) -> Object
+    @objc("count") fn count(collection: Object) -> u64
+    @objc_class("NSMutableDictionary") fn dictionaries() -> Object
+    @objc("dictionary") fn dictionary(cls: Object) -> Object
+    @objc("objectForKey:") fn get(dict: Object, key: Object) -> Option<Object>
+    @objc("setObject:forKey:") fn put(dict: Object, value: Object, key: Object)
+    @objc("allValues") fn values(dict: Object) -> Object
+    @objc("doubleValue") fn double(number: Object) -> f64
+    @objc("UTF8String") fn string_bytes(string: Object) -> std.ffi.Ptr<u8>
+    @objc_class("NSMutableData") fn buffers() -> Object
+    @objc("dataWithLength:") fn buffer(cls: Object, size: u64) -> Object
+    @objc("setLength:") fn resize_data(buffer: Object, size: u64)
+    @objc("data") fn empty_data(cls: Object) -> Object
+    @objc_class("NSData") fn data() -> Object
+    @objc_class("NSNumber") fn numbers() -> Object
+    @objc("numberWithUnsignedLongLong:") fn number(cls: Object, n: u64) -> Object
+    @objc("unsignedLongLongValue") fn unsigned(number: Object) -> u64
+    @objc("stringValue") fn string_value(number: Object) -> Object
+    @objc("length") fn length(obj: Object) -> u64
+    @objc("localizedCaseInsensitiveContainsString:") fn matches(string: Object, term: Object) -> bool
+    @objc("containsString:") fn contains(string: Object, term: Object) -> bool
+    @objc("hasPrefix:") fn prefix(string: Object, start: Object) -> bool
+    @objc("substringFromIndex:") fn from(string: Object, start: u64) -> Object
+    @objc("compare:") fn compare(string: Object, other: Object) -> i64
+    @objc("lowercaseString") fn lower(string: Object) -> Object
+    @objc_class("NSCharacterSet") fn charsets() -> Object
+    @objc("whitespaceCharacterSet") fn whitespace(cls: Object) -> Object
+    @objc("componentsSeparatedByCharactersInSet:") fn split(string: Object, set: Object) -> Object
+}
+
+priv fn number(value: u64) -> Object needs { NS } { NS.number(NS.numbers(), value) }
+priv fn decimal(value: u64) -> Object needs { NS } { NS.string_value(number(value)) }
+priv fn array() -> Object needs { NS } { NS.array(NS.arrays()) }
+priv fn dictionary() -> Object needs { NS } { NS.dictionary(NS.dictionaries()) }
+
+priv extern service Collections {
+    @objc_class("NSArray") fn arrays() -> Object
+    @objc("arrayWithObjects:count:") fn array(cls: Object, @ptr items: [Object], count: u64) -> Object
+    @objc_class("NSDictionary") fn dicts() -> Object
+    @objc("dictionaryWithObjects:forKeys:count:")
+    fn dict(cls: Object, @ptr values: [Object], @ptr keys: [Object], count: u64) -> Object
+    @objc("componentsJoinedByString:") fn join(items: Object, separator: Object) -> Object
+}
+
+priv fn objects(items: [Object]) -> Object needs { Collections } {
+    Collections.array(Collections.arrays(), items, items.len())
+}
+
+priv fn attributes(keys: [Object], values: [Object]) -> Object needs { Collections } {
+    assert keys.len() == values.len()
+    Collections.dict(Collections.dicts(), values, keys, values.len())
+}
+
+priv fn join(parts: [Object]) -> Object needs { AppKit, Collections } {
+    Collections.join(objects(parts), text(c""))
+}
+
+priv fn utf8_string(bytes: [u8]) -> Option<Object> needs { Runtime, AppKit, NS } {
+    let value = NS.decode(Runtime.alloc(AppKit.string()), bytes, bytes.len(), 4) ?? return .None
+    .Some(Runtime.autorelease(value))
+}
+
+priv fn terminated_string(bytes: [u8]) -> Option<Object> needs { Runtime, AppKit, NS } {
+    let n: u64 = 0
+    while n < bytes.len() && bytes[n] != 0 { n += 1 }
+    utf8_string(bytes[0..n])
+}

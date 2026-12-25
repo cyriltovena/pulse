@@ -1,0 +1,88 @@
+namespace pulse
+
+@repr(C)
+pub struct VMStatistics {
+    free_active_inactive: [u32; 3]
+    pub wired: u32
+    events: [u64; 9]
+    pub purgeable: u32
+    speculative: u32
+    swap: [u64; 4]
+    pub compressed: u32
+    throttled: u32
+    external: u32
+    pub internal: u32
+    rest: [u64; 34]
+}
+
+@repr(C) @derive(Copy)
+priv struct Timebase { numerator: u32, denominator: u32 }
+
+priv extern service Mach {
+    fn host() -> u32 = "mach_host_self"
+    fn processors(host: u32, kind: i32, mut cores: u32, mut address: u64, mut count: u32) -> i32 = "host_processor_info"
+    fn deallocate(task: u32, address: u64, length: u64) -> i32 = "vm_deallocate"
+    fn stats(host: u32, kind: i32, mut vm: VMStatistics, mut count: u32) -> i32 = "host_statistics64"
+    @c_symbol("vm_kernel_page_size") fn page_size() -> std.ffi.Ptr<u32>
+    fn timebase(mut info: Timebase) -> i32 = "mach_timebase_info"
+    fn continuous() -> u64 = "mach_continuous_time"
+    fn absolute() -> u64 = "mach_absolute_time"
+    @objc("dataWithBytes:length:") fn ticks(cls: Object, data: std.ffi.Ptr<u32>, bytes: u64) -> Object
+    @objc("bytes") fn states(data: Object) -> std.ffi.Ptr<u32>
+    @objc("dataWithBytes:length:") fn loads(cls: Object, @ptr data: [CPU], bytes: u64) -> Object
+}
+
+priv fn continuous_time() -> f64 needs { Mach } {
+    let scale = Timebase { numerator: 0, denominator: 0 }
+    let status = Mach.timebase(mut scale)
+    assert status == 0 && scale.denominator > 0
+    Mach.continuous().to_f64() * scale.numerator.to_f64() / scale.denominator.to_f64() / 1e9
+}
+
+// host_statistics(HOST_CPU_LOAD_INFO) can repeat a cached result. Take
+// the whole machine and each core from one host_processor_info call.
+priv fn cpu_ticks(host: u32) -> Option<Object> needs { Mach, Darwin, NS, std.Unsafe } {
+    let cores: u32 = 0
+    let address: u64 = 0
+    let count: u32 = 0
+    if Mach.processors(host, 2, mut cores, mut address, mut count) != 0 { return .None }
+    let length = count.to_u64() * 4
+    defer { let _ = Mach.deallocate(Darwin.task().read(), address, length) }
+    if cores == 0 || count.to_u64() != cores.to_u64() * 4 || address == 0 { return .None }
+    .Some(Mach.ticks(NS.data(), std.ffi.Ptr.from_raw<u32>(address), length))
+}
+
+priv fn cpu_loads(before: Option<Object>, after: Option<Object>, mut sample: Sample) -> Option<Object>
+        needs { Mach, NS, std.Unsafe } {
+    let prev = before ?? return .None
+    let next = after ?? return .None
+    let bytes = NS.length(next)
+    if bytes == 0 || bytes != NS.length(prev) { return .None }
+    let left = Mach.states(prev)
+    let right = Mach.states(next)
+    let a: Vec<u32> = [left.read_at(i) for i in 0..bytes / 4]
+    let b: Vec<u32> = [right.read_at(i) for i in 0..bytes / 4]
+    let out: Vec<CPU> = [CPU { busy: -1.0, user: -1.0, system: -1.0 } for _ in 0..(bytes / 16 + 1)]
+    sample.cpu = update_ticks(a, b, mut out)
+    .Some(Mach.loads(NS.data(), out, out.len() * std.mem.size_of<CPU>()))
+}
+
+// Approximate non-reclaimable memory. Do not count file-backed cache.
+priv fn memory_used(vm: VMStatistics, page_size: u32) -> f64 {
+    let pages = vm.internal.to_i64() + vm.wired.to_i64() + vm.compressed.to_i64() - vm.purgeable.to_i64()
+    if pages < 0 { -1.0 } else { pages.to_f64() * page_size.to_f64() }
+}
+
+@export("pulse_memory_used")
+pub fn memory_from_pages(vm: VMStatistics, page_size: u32) -> f64 { memory_used(vm, page_size) }
+
+priv fn read_memory(host: u32) -> f64 needs { Mach, std.Unsafe } {
+    let vm = VMStatistics {
+        free_active_inactive: [0; 3], wired: 0, events: [0; 9], purgeable: 0, speculative: 0,
+        swap: [0; 4], compressed: 0, throttled: 0, external: 0, internal: 0, rest: [0; 34]
+    }
+    let words = (std.mem.size_of<VMStatistics>() / 4).to_u32()
+    let count = words
+    if Mach.stats(host, 4, mut vm, mut count) != 0 || count < words { return -1.0 }
+    memory_used(vm, Mach.page_size().read())
+}

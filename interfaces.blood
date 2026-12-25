@@ -1,0 +1,79 @@
+namespace pulse
+
+// ifmibdata packs its 64-bit counters at four-byte boundaries. Keep the
+// halves aligned even when the kernel returns several consecutive records.
+@repr(C)
+pub struct Interface {
+    pub name: [u8; 16]
+    mtu: u32
+    pub flags: u32
+    statistics: [u32; 23]
+    pub incoming: [u32; 2]
+    pub outgoing: [u32; 2]
+    rest: [u32; 12]
+}
+
+priv extern service Network {
+    fn size(@ptr mib: [i32], n: u32, buffer: u64, mut size: u64, new: u64, length: u64) -> i32 = "sysctl"
+    fn read(@ptr mib: [i32], n: u32, @ptr mut links: [Interface], mut size: u64, new: u64, length: u64) -> i32 = "sysctl"
+    @objc("allKeys") fn keys(dict: Object) -> Object
+}
+
+priv fn interface_counter(halves: [u32; 2]) -> u64 {
+    halves[0].to_u64() | (halves[1].to_u64() << 32)
+}
+
+// Count active Wi-Fi and Ethernet interfaces once. Tunnels, bridges and
+// loopback can carry the same bytes and would inflate the totals.
+priv fn physical_link(link: Interface) -> bool {
+    link.name[0] == 'e' && link.name[1] == 'n' && link.name[2] >= '0' && link.name[2] <= '9' &&
+        (link.flags & 0x41) == 0x41
+}
+
+@export("pulse_link_counter")
+pub fn link_counter(link: Interface, upload: bool) -> u64 {
+    if !physical_link(link) { return 0 }
+    interface_counter(if upload { link.outgoing } else { link.incoming })
+}
+
+priv fn read_links() -> Option<Object> needs { Network, AppKit, NS, Runtime, Collections } {
+    let mib: [i32; 6] = [4, 18, 0, 3, 0, 1]
+    let length: u64 = 0
+    let size = std.mem.size_of<Interface>()
+    if Network.size(mib, 6, 0, mut length, 0, 0) != 0 || length == 0 || length % size != 0 { return .None }
+    let links: Vec<Interface> = [Interface {
+        name: [0; 16], mtu: 0, flags: 0, statistics: [0; 23], incoming: [0; 2], outgoing: [0; 2], rest: [0; 12]
+    } for _ in 0..length / size]
+    if Network.read(mib, 6, mut links, mut length, 0, 0) != 0 || length % size != 0 || length / size > links.len() {
+        return .None
+    }
+    let counters = dictionary()
+    for i in 0..length / size {
+        if !physical_link(links[i]) { continue }
+        let name = terminated_string(links[i].name) ?? continue
+        NS.put(counters, objects([number(interface_counter(links[i].incoming)), number(interface_counter(links[i].outgoing))]), name)
+    }
+    .Some(counters)
+}
+
+priv fn network_rates(before: Option<Object>, after: Option<Object>, seconds: f64, mut sample: Sample)
+        needs { NS, Network } {
+    let prev = before ?? return
+    let now = after ?? return
+    if NS.count(now) == 0 || NS.count(now) != NS.count(prev) { return }
+    let names = Network.keys(now)
+    let down = 0.0
+    let up = 0.0
+    for i in 0..NS.count(names) {
+        let name = NS.at(names, i)
+        let a = NS.get(prev, name) ?? return
+        let b = NS.get(now, name) ?? return
+        let rx = counter_rate(NS.unsigned(NS.at(a, 0)), NS.unsigned(NS.at(b, 0)), seconds)
+        let tx = counter_rate(NS.unsigned(NS.at(a, 1)), NS.unsigned(NS.at(b, 1)), seconds)
+        if rx < 0.0 || tx < 0.0 { return }
+        down += rx
+        up += tx
+    }
+    sample.down = down
+    sample.up = up
+}

@@ -1,0 +1,81 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+pub struct LocalClock {
+    pub second: i32
+    pub minute: i32
+    pub hour: i32
+    calendar: [i32; 7]
+    zone: [u64; 2]
+}
+
+@repr(C) @derive(Copy)
+pub struct Report { pub count: u64, pub offset: f64, pub stamped: bool }
+
+priv fn decimal_field(digits: [u8]) -> Option<u32> {
+    let n: u32 = 0
+    for ch in digits {
+        if ch < '0' || ch > '9' { return .None }
+        n = n * 10 + (ch - '0').to_u32()
+    }
+    .Some(n)
+}
+
+// nettop reports local HH:mm:ss.ffffff. Compare with the sample clock,
+// including across midnight, before attributing any bytes to a process.
+priv fn report_offset(line: [u8], local: LocalClock, fraction: f64) -> Option<f64> {
+    if line.len() < 16 || line[2] != ':' || line[5] != ':' || line[8] != '.' || line[15] != ',' { return .None }
+    let hour = decimal_field(line[0..2]) ?? return .None
+    let minute = decimal_field(line[3..5]) ?? return .None
+    let second = decimal_field(line[6..8]) ?? return .None
+    let us = decimal_field(line[9..15]) ?? return .None
+    if hour > 23 || minute > 59 || second > 59 { return .None }
+    let stamp = (hour * 3600 + minute * 60 + second).to_f64() + us.to_f64() * 1.0e-6
+    let clock = (local.hour * 3600 + local.minute * 60 + local.second).to_f64() + fraction
+    let delta = stamp - clock
+    if delta > 43200.0 { return .Some(delta - 86400.0) }
+    if delta < -43200.0 { return .Some(delta + 86400.0) }
+    .Some(delta)
+}
+
+@export("pulse_decode_report")
+pub fn decode_report(bytes: [u8], processes: [Process], local: LocalClock, fraction: f64, mut counters: [NetCounter]) -> Report {
+    let result = Report { count: 0, offset: 0.0, stamped: false }
+    let header = false
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] != '\r' && bytes[i] != '\n' { continue }
+        let line = bytes[start..i]
+        start = i + 1
+        if line.len() >= 5 && line[0..5] == b"time," {
+            header = line == b"time,,bytes_in,bytes_out,"
+            result = Report { count: 0, offset: 0.0, stamped: false }
+            continue
+        }
+        if !header || line.len() <= 16 { continue }
+        if !result.stamped {
+            result.offset = report_offset(line, local, fraction) ?? continue
+            result.stamped = true
+        }
+        if result.offset.abs() > 0.3 || result.count == counters.len() { continue }
+        if net_counter(line[16..line.len()], processes, mut counters[result.count..result.count + 1]) {
+            result.count += 1
+        }
+    }
+    result
+}
+
+test "only the final complete nettop report supplies current counters" {
+    let clock = LocalClock { hour: 0, minute: 0, second: 0, calendar: [0; 7], zone: [0; 2] }
+    let processes = [task(17, 1, 200, 0)]
+    let counters = [NetCounter { start: 0, received: 0, sent: 0, pid: 0 }]
+    let lines = "time,,bytes_in,bytes_out,\r\n23:59:58.900000,app.17,5,4,\r\ntime,,bytes_in,bytes_out,\r\n23:59:59.900000,app.17,8,7,\r\n"
+    let report = decode_report(lines, processes, clock, 0.0, mut counters)
+    assert report.count == 1 && (report.offset + 0.1).abs() < 0.00001
+    assert counters[0].received == 8 && counters[0].sent == 7
+    let missing = "time,,other,\n00:00:00.000000,app.17,9,8,\n"
+    assert decode_report(missing, processes, clock, 0.0, mut counters).count == 0
+    assert report_offset("00:60:00.000000,", clock, 0.0) is .None
+    assert report_offset("00:00:00.1.0000,", clock, 0.0) is .None
+    assert report_offset("00:00:00.000000", clock, 0.0) is .None
+}

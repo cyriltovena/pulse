@@ -1,0 +1,451 @@
+namespace pulse
+
+// AppKit retains the view tree. The dashboard owns the timeline and
+// alternate detail views while they are outside the visible scroll view.
+@repr(C) @derive(Copy)
+priv struct DashboardTop {
+    timeline: Object
+    chart: Object
+    heart: Object
+    peak: Object
+    hardware: Object
+}
+
+@repr(C) @derive(Copy)
+priv struct DashboardBody {
+    table: Object
+    scroll: Object
+    detail: Object
+    cores: Object
+    gpu: Object
+    process: Object
+    docker: Object
+    stop: Object
+}
+
+priv extern service Application {
+    @objc_class("NSApplication") fn apps() -> Object
+    @objc("sharedApplication") fn shared(cls: Object) -> Object
+    @objc("delegate") fn delegate(app: Object) -> Option<Object>
+    @objc("showOptions:") fn options(delegate: Object, button: Object)
+    @objc("initWithTimeline:") fn init(obj: Object, timeline: Object) -> Object
+    @objc("appearance") fn appearance(view: Object) -> Object
+    @objc("setAppearance:") fn set_appearance(view: Object, appearance: Object)
+    @objc("keyCode") fn key(event: Object) -> u16
+    @objc("modifierFlags") fn flags(event: Object) -> u64
+    @objc("charactersIgnoringModifiers") fn characters(event: Object) -> Option<Object>
+}
+
+priv fn app() -> Object needs { Application } { Application.shared(Application.apps()) }
+
+priv extern service Dashboard {
+    @objc_super("accessibilityChildren") fn children(view: Object, cls: Object) -> Option<Object>
+    @objc_class("NSAppearance") fn appearances() -> Object
+    @c_symbol("NSAppearanceNameDarkAqua") fn dark() -> std.ffi.Ptr<Object>
+    @objc("appearanceNamed:") fn appearance(cls: Object, name: Object) -> Object
+    @objc_class("NSScrollView") fn scrolls() -> Object
+    @objc("setDrawsBackground:") fn background(scroll: Object, value: bool)
+    @objc("setHasVerticalScroller:") fn vertical(scroll: Object, value: bool)
+    @objc("setAutohidesScrollers:") fn autohide(scroll: Object, value: bool)
+    @objc("setScrollerStyle:") fn style(scroll: Object, value: i64)
+    @objc("verticalScroller") fn scroller(scroll: Object) -> Option<Object>
+    @objc("setControlSize:") fn size(view: Object, size: u64)
+    @objc("setDocumentView:") fn document(scroll: Object, contents: Option<Object>)
+    @objc("setTextColor:") fn color(search: Object, ink: Object)
+    @objc("setFocusRingType:") fn ring(search: Object, mode: u64)
+    @objc("setSendsSearchStringImmediately:") fn immediate(search: Object, flag: bool)
+    @objc("setMaximumRecents:") fn limit(search: Object, count: i64)
+    @objc("present:") fn present(panel: Object, process: Object)
+    @objc("dismiss") fn dismiss(panel: Object)
+    @objc("step:") fn step(timeline: Object, delta: i64)
+    @objc("beat:") fn beat(heart: Object, strength: f64)
+    @objc("occlusionState") fn occlusion(window: Object) -> u64
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduced(workspace: Object) -> bool
+    @objc("setEnabled:") fn enable(button: Object, flag: bool)
+    @objc("targetProcess") fn target(view: Object) -> Option<Object>
+    @objc("setTargetProcess:") fn set_target(view: Object, process: Option<Object>)
+    @objc("refresh") fn refresh(view: Object)
+    @objc("agents") fn agents(frame: Object) -> u64
+    @objc("setSortUpload:") fn upload(table: Object, flag: bool)
+    @objc("showFrame:scope:sortBy:ascending:live:animated:")
+    fn show(table: Object, frame: Option<Object>, scope: i64, metric: u32, ascending: bool, live: bool, animated: bool)
+    @objc("monitoringDocker") fn monitoring(frame: Object) -> bool
+    @c_symbol("pu_clear_notice") fn clear() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("pu_init_dashboard") fn init_dashboard() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
+    @c_symbol("pu_dashboard_children") fn dashboard_children() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_pinned") fn pinned() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_set_pinned") fn set_pinned() -> std.ffi.CFn<fn(Object, Selector, bool) -> ()>
+    @c_symbol("pu_show_notice") fn show_notice() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_review_stop") fn review_stop() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_fit_dashboard") fn fit_dashboard() -> std.ffi.CFn<fn(Object, Selector, f64) -> Size>
+    @c_symbol("pu_layout_dashboard") fn layout_dashboard() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_refresh_dashboard") fn refresh_dashboard() -> std.ffi.CFn<fn(Object, Selector, bool) -> ()>
+    @c_symbol("pu_paint_dashboard") fn paint_dashboard() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+}
+
+priv fn register_dashboard() needs { Runtime, AppKit, Dashboard, Navigation } {
+    let cls = Runtime.subclass(Runtime.view(), c"PUDashboard", 0)
+    add_storage<DashboardTop>(cls, c"_puTop")
+    add_storage<DashboardBody>(cls, c"_puBody")
+    add_storage<Toolbar>(cls, c"_puToolbar")
+    add_storage<ToolbarSelection>(cls, c"_puSelection")
+    add_storage<Filters>(cls, c"_puFilters")
+    add_storage<ListState>(cls, c"_puList")
+    add_storage<ListView>(cls, c"_puShown")
+    add_storage<f64>(cls, c"_puExpiry")
+    conform(cls, c"NSSearchFieldDelegate")
+    method(cls, c"initWithTimeline:", Dashboard.init_dashboard().raw(), c"@@:@")
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"acceptsFirstResponder", Runtime.yes().raw(), c"B@:")
+    method(cls, c"accessibilityChildren", Dashboard.dashboard_children().raw(), c"@@:")
+    method(cls, c"timeline", Runtime.property().raw(), c"@@:")
+    method(cls, c"chart", Runtime.property().raw(), c"@@:")
+    method(cls, c"pinned", Dashboard.pinned().raw(), c"B@:")
+    method(cls, c"setPinned:", Dashboard.set_pinned().raw(), c"v@:B")
+    method(cls, c"showNotice:", Dashboard.show_notice().raw(), c"v@:@")
+    method(cls, c"reviewStop:", Dashboard.review_stop().raw(), c"v@:@")
+    method(cls, c"sizeForAvailableHeight:", Dashboard.fit_dashboard().raw(), c"{CGSize=dd}@:d")
+    method(cls, c"layout", Dashboard.layout_dashboard().raw(), c"v@:")
+    method(cls, c"refresh:", Dashboard.refresh_dashboard().raw(), c"v@:B")
+    method(cls, c"drawRect:", Dashboard.paint_dashboard().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    register_navigation(cls)
+    Runtime.register(cls)
+}
+
+priv fn top(view: Object) -> DashboardTop needs { Runtime, std.Unsafe } {
+    storage<DashboardTop>(view, c"_puTop").read()
+}
+
+priv fn body(view: Object) -> DashboardBody needs { Runtime, std.Unsafe } {
+    storage<DashboardBody>(view, c"_puBody").read()
+}
+
+priv fn tools(view: Object) -> Toolbar needs { Runtime, std.Unsafe } {
+    storage<Toolbar>(view, c"_puToolbar").read()
+}
+
+priv fn filter_bar(view: Object) -> Filters needs { Runtime, std.Unsafe } {
+    storage<Filters>(view, c"_puFilters").read()
+}
+
+priv fn list_state(view: Object) -> std.ffi.MutPtr<ListState> needs { Runtime, std.Unsafe } {
+    storage<ListState>(view, c"_puList")
+}
+
+priv fn detail_view(view: Object, timeline: Object, name: std.ffi.CStr) -> Object needs { Runtime, AppKit, Application } {
+    let detail = Application.init(Runtime.alloc(Runtime.named(name)), timeline)
+    keep(view, name, .Some(detail))
+    Runtime.release(detail)
+    detail
+}
+
+priv fn scroll_view(view: Object, document: Object, frame: Rect, overlay: bool)
+        -> Object needs { Runtime, Control, Dashboard } {
+    let scroll = Control.init(Runtime.alloc(Dashboard.scrolls()), frame)
+    defer Runtime.release(scroll)
+    Dashboard.background(scroll, false)
+    // Keep room for a permanent scroller when the user selects Always.
+    if overlay { Dashboard.style(scroll, 1) }
+    Dashboard.vertical(scroll, true)
+    Dashboard.autohide(scroll, true)
+    if Dashboard.scroller(scroll) is .Some(bar) { Dashboard.size(bar, 1) }
+    Dashboard.document(scroll, .Some(document))
+    Control.add(view, scroll)
+    scroll
+}
+
+priv fn build_top(view: Object, timeline: Object)
+        needs { Runtime, AppKit, Control, Layer, Cores, Collections, std.Unsafe } {
+    let heart = Control.init(Runtime.alloc(Runtime.named(c"PUHeart")), rect(14.0, 11.0, 34.0, 34.0))
+    defer Runtime.release(heart)
+    Layer.backed(heart, true)
+    Control.add(view, heart)
+    storage<Toolbar>(view, c"_puToolbar").write(toolbar(view, timeline))
+    let chart = Control.init(Runtime.alloc(Runtime.named(c"PUChart")), rect(18.0, 161.0, 428.0, 168.0))
+    defer Runtime.release(chart)
+    Control.timeline(chart, timeline)
+    Cores.element(chart, true)
+    Cores.role(chart, Cores.group_role().read())
+    Control.help(chart, text(c"Use the arrow keys to inspect samples. Press Space to resume live data."))
+    Control.add(view, chart)
+    let peak = button(view, rect(321.0, 335.0, 126.0, 26.0), c"", c"Inspect the highest visible sample", c"selectPeak:")
+    Control.symbol(peak, text(c"arrow.up.right.circle"))
+    let hardware = button(view, rect(18.0, 335.0, 106.0, 26.0), c"", c"Show CPU cores", c"toggleHardware:")
+    keep(view, c"chart", .Some(chart))
+    storage<DashboardTop>(view, c"_puTop").write(DashboardTop { timeline, chart, heart, peak, hardware })
+}
+
+priv fn build_filters(view: Object)
+        needs { Runtime, AppKit, Control, Buttons, Dashboard, Table, Paint, Collections, std.Unsafe } {
+    let state = list_state(view)
+    let list = state.read()
+    list.last_network = TRAFFIC_APPS
+    state.write(list)
+    let slot = storage<ListView>(view, c"_puShown")
+    let shown = slot.read()
+    shown.state.scope = -1 // No group is visible before the first refresh.
+    slot.write(shown)
+    let search = Control.init(Runtime.alloc(Runtime.named(c"PUFilterField")), rect(18.0, 414.0, 192.0, 24.0))
+    defer Runtime.release(search)
+    Dashboard.size(search, 1)
+    Dashboard.color(search, white())
+    Buttons.font(search, font(12.0, Paint.regular().read()))
+    Table.delegate(search, view)
+    Dashboard.ring(search, 1)
+    Dashboard.immediate(search, true)
+    Dashboard.limit(search, 0)
+    storage<Filters>(view, c"_puFilters").write(filters(view, search))
+}
+
+priv fn build_body(view: Object, timeline: Object)
+        needs { Runtime, AppKit, Application, Menu, Control, Dashboard, Buttons, Table, Paint, Collections, std.Unsafe } {
+    let cores = detail_view(view, timeline, c"PUCoreView")
+    let gpu = detail_view(view, timeline, c"PUGPUView")
+    let process = detail_view(view, timeline, c"PUProcessView")
+    let detail = scroll_view(view, cores, rect(17.0, 378.0, 444.0, 230.0), false)
+    AppKit.hidden(detail, true)
+    build_filters(view)
+    let table = Control.init(Runtime.alloc(Runtime.named(c"PUProcessTable")), rect(0.0, 0.0, 430.0, 165.0))
+    defer Runtime.release(table)
+    let scroll = scroll_view(view, table, rect(17.0, 441.0, 444.0, 165.0), true)
+    let docker = button(view, rect(144.0, 500.0, 176.0, 28.0), c"Monitor local Docker", c"Start local Docker statistics", c"toggleDocker:")
+    if Application.delegate(app()) is .Some(delegate) { AppKit.target(docker, delegate) }
+    Control.symbol(docker, text(c"shippingbox.fill"))
+    Control.tint(docker, .Some(accent(NETWORK_KEY)))
+    Control.help(docker, text(c"Only read local containers. This can keep Docker awake. Turn it off in the Pulse menu."))
+    let stop = Control.init(Runtime.alloc(Runtime.named(c"PUStopPanel")), Menu.bounds(view))
+    defer Runtime.release(stop)
+    Control.add(view, stop)
+    storage<DashboardBody>(view, c"_puBody").write(DashboardBody { table, scroll, detail, cores, gpu, process, docker, stop })
+}
+
+@c_fn("pu_init_dashboard")
+priv fn init_dashboard(this: Object, cmd: Selector, timeline: Object) -> Option<Object> {
+    provide { Runtime, AppKit, Application, Dashboard, Control, Buttons, Cores, Layer, Menu, Table, Paint, Collections, View, std.Unsafe } {
+        let view = Buttons.init(this, Runtime.named(c"PUDashboard"), rect(0.0, 0.0, 464.0, 650.0)) ?? return .None
+        keep(view, c"timeline", .Some(timeline))
+        Application.set_appearance(view, Dashboard.appearance(Dashboard.appearances(), Dashboard.dark().read()))
+        Layer.backed(view, true)
+        Layer.radius(Layer.of(view), 22.0)
+        Layer.mask(Layer.of(view), true)
+        build_top(view, timeline)
+        build_body(view, timeline)
+        View.refresh(view, false)
+        .Some(view)
+    }
+}
+
+@c_fn("pu_dashboard_children")
+priv fn dashboard_children(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, Dashboard, View, Collections, std.Unsafe } {
+        let panel = body(this).stop
+        if panel.raw != 0 && !View.hidden(panel) { return .Some(objects([panel])) }
+        Dashboard.children(this, Runtime.named(c"PUDashboard"))
+    }
+}
+
+@c_fn("pu_pinned")
+priv fn pinned(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, Cores, std.Unsafe } { Cores.selected(tools(this).pin) }
+}
+
+@c_fn("pu_set_pinned")
+priv fn set_pinned(this: Object, cmd: Selector, enabled: bool) {
+    provide { Runtime, AppKit, Control, std.Unsafe } { pin(tools(this), enabled) }
+}
+
+@c_fn("pu_show_notice")
+priv fn show_notice(this: Object, cmd: Selector, message: Object) {
+    provide { Runtime, AppKit, Dashboard, Chart, Queue, Control, std.Unsafe } {
+        keep(this, c"puNotice", .Some(message))
+        storage<f64>(this, c"_puExpiry").write(uptime() + 5.0)
+        Control.invalidate(this, true)
+        Queue.after(Queue.time(0, 5000000000), main_queue(), Runtime.retain(this).raw, Dashboard.clear())
+    }
+}
+
+@c_fn("pu_clear_notice")
+priv fn clear_notice(context: u64) {
+    provide { Runtime, AppKit, Chart, Control, std.Unsafe } {
+        let view = Object { raw: context }
+        defer Runtime.release(view)
+        if uptime() >= storage<f64>(view, c"_puExpiry").read() {
+            keep(view, c"puNotice", .None)
+            Control.invalidate(view, true)
+        }
+    }
+}
+
+@c_fn("pu_review_stop")
+priv fn review_stop(this: Object, cmd: Selector, process: Object) {
+    provide { Runtime, AppKit, View, Time, Dashboard, Control, std.Unsafe } {
+        let heading = top(this)
+        let panel = body(this).stop
+        if Time.inspecting(heading.timeline) || !View.hidden(panel) { return }
+        // Freeze the displayed sample. The live sampler continues.
+        Dashboard.step(heading.timeline, 0)
+        View.refresh(heading.chart, false)
+        Dashboard.beat(heading.heart, 0.0)
+        let live = tools(this).live
+        AppKit.title(live, text(c"Review"))
+        Control.symbol(live, text(c"pause.fill"))
+        Control.frame(live, rect(112.0, 16.0, 82.0, 25.0))
+        Control.tint(live, .Some(white()))
+        Control.invalidate(this, true)
+        Dashboard.present(panel, process)
+    }
+}
+
+@c_fn("pu_fit_dashboard")
+priv fn fit_dashboard(this: Object, cmd: Selector, height: f64) -> Size {
+    provide { Runtime, Table, std.Unsafe } {
+        let row = Table.row_height(body(this).table)
+        let rows = std.num.min(10.0, std.num.max(1.0, ((height - 485.0) / row).floor()))
+        Size { width: 464.0, height: 485.0 + rows * row }
+    }
+}
+
+@c_fn("pu_layout_dashboard")
+priv fn layout_dashboard(this: Object, cmd: Selector) {
+    provide { Runtime, View, Menu, Layer, Cores, std.Unsafe } {
+        View.layout(this, Runtime.named(c"PUDashboard"))
+        let views = body(this)
+        if views.scroll.raw == 0 { return }
+        let height = Menu.bounds(this).height
+        Cores.resize(views.detail, Size { width: 444.0, height: height - 418.0 })
+        Cores.resize(views.scroll, Size { width: 444.0, height: height - 485.0 })
+        let y = mid_y(Layer.frame(views.scroll)).round() + (if height > 545.0 { 0.0 } else { -14.0 })
+        Layer.origin(views.docker, Point { x: 144.0, y })
+    }
+}
+
+priv fn no_sample() -> Sample {
+    Sample { time: 0.0, wall: 0.0, cpu: -1.0, memory: -1.0, gpu: -1.0, down: -1.0, up: -1.0 }
+}
+
+priv fn motion_allowed(view: Object) -> bool needs { Menu, Dashboard, Icons } {
+    let window = Menu.window(view) ?? return false
+    (Dashboard.occlusion(window) & 2) != 0 && !Dashboard.reduced(Icons.shared(Icons.workspaces()))
+}
+
+priv fn heartbeat_strength(sample: Sample, metric: u32) -> f64 {
+    // Memory is a level. Keep the CPU beat in that view.
+    let activity = if metric == GPU_KEY { sample.gpu } else { sample.cpu }
+    if metric == NETWORK_KEY {
+        let rate = metric_value(sample, NETWORK_KEY)
+        activity = if rate > 0.0 { 100.0 * rate / (rate + 50000.0) } else { 0.0 }
+    }
+    if activity > 0.0 { (activity / 100.0).sqrt() } else { 0.0 }
+}
+
+// A scrub or sort can keep the same peak for hundreds of events. Format
+// the clock and update the accessibility help only when the peak changes.
+priv fn refresh_peak(heading: DashboardTop, metric: u32, mut shown: ToolbarSelection, changed: bool)
+        needs { Runtime, AppKit, Control, Time, Dashboard, Filter, Format, std.Unsafe } {
+    let peak = Time.peak(heading.timeline)
+    let available = peak != NOT_FOUND
+    if changed { Control.tint(heading.peak, .Some(accent(metric))) }
+    if changed || shown.has_peak != available {
+        Dashboard.enable(heading.peak, available)
+        if !available {
+            AppKit.title(heading.peak, text(c"No peak"))
+            Control.help(heading.peak, text(c"No reading for this metric"))
+        }
+    }
+    if available {
+        let point = Time.samples(Time.history(heading.timeline)).read_at(peak)
+        let amount = metric_value(point, metric)
+        if changed || !shown.has_peak || shown.peak_value != amount {
+            AppKit.title(heading.peak, Filter.append(text(c"Peak "), reading(metric, amount)))
+        }
+        if changed || !shown.has_peak || shown.peak_wall != point.wall {
+            Control.help(heading.peak, Filter.append(text(c"Inspect the peak at "), clock(point.wall)))
+        }
+        shown.peak_wall = point.wall
+        shown.peak_value = amount
+    }
+    shown.has_peak = available
+}
+
+priv fn hardware_button(button: Object, metric: u32, selected: bool)
+        needs { AppKit, Control, Chart, Cores, Collections, NS } {
+    let gpu = metric == GPU_KEY
+    AppKit.hidden(button, metric != CPU_KEY && !gpu)
+    let title = if selected { text(c"Back to list") } else if gpu { text(c"GPU detail ›") }
+                else { join([decimal(processor_count()), text(c" cores ›")]) }
+    AppKit.title(button, title)
+    Control.symbol(button, if selected { text(c"list.bullet") } else if gpu { symbol_name(GPU_KEY) } else { text(c"cpu") })
+    Control.tint(button, .Some(if gpu { accent(GPU_KEY) } else { color(0xff9aa7) }))
+    Control.label(button, text(if selected { c"Show process list" } else if gpu { c"Show GPU details" } else { c"Show CPU cores" }))
+}
+
+@c_fn("pu_refresh_dashboard")
+priv fn refresh_dashboard(this: Object, cmd: Selector, animated: bool) {
+    provide { Runtime, AppKit, Dashboard, Control, Time, Chart, Cores, Menu, Icons, Table, Format, NS, Filter, Collections, View, std.Unsafe } {
+        let views = body(this)
+        if !View.hidden(views.stop) { return }
+        let heading = top(this)
+        let timeline = heading.timeline
+        let frame = Time.frame(timeline)
+        let sample = if frame is .Some(f) { Time.sample(f) } else { no_sample() }
+        let back = Time.inspecting(timeline)
+        let metric = Time.metric(timeline)
+        let slot = storage<ToolbarSelection>(this, c"_puSelection")
+        let selection = slot.read()
+        let metric_changed = selection.range == 0.0 || selection.metric != metric
+        refresh_toolbar(tools(this), mut selection, sample, metric, Time.range(timeline), back)
+        let motion = animated && !back && motion_allowed(this)
+        Dashboard.beat(heading.heart, if motion { heartbeat_strength(sample, metric) } else { 0.0 })
+        refresh_peak(heading, metric, mut selection, metric_changed)
+        let wall = if frame is .Some { clock(sample.wall) } else { text(c"no sample") }
+        Control.label(heading.chart, join([metric_name(metric), text(c" history, "), wall]))
+        let hardware = Cores.selected(heading.hardware)
+        let process = Dashboard.target(views.process) is .Some
+        let detail = hardware || process
+        if metric_changed || selection.hardware != hardware {
+            hardware_button(heading.hardware, metric, hardware)
+            selection.hardware = hardware
+        }
+        AppKit.hidden(views.detail, !detail)
+        let list = list_state(this).read()
+        let bar = filter_bar(this)
+        let previous = storage<ListView>(this, c"_puShown")
+        let shown = previous.read()
+        let order = refresh_filters(bar, mut shown, ListView { state: list, inspecting: back, detail })
+        previous.write(shown)
+        let count = if frame is .Some(f) { Dashboard.agents(f) } else { 0 }
+        if count != selection.agents {
+            let agents = if count == 0 { text(c"Agents") } else { Filter.append(text(c"Agents "), decimal(count)) }
+            AppKit.title(NS.at(bar.scopes, AGENTS.to_u64()), agents)
+            selection.agents = count
+        }
+        slot.write(selection)
+        Control.invalidate(this, true)
+        View.refresh(heading.chart, motion)
+        if detail {
+            AppKit.hidden(views.scroll, true)
+            AppKit.hidden(views.docker, true)
+            Dashboard.refresh(if process { views.process } else if metric == GPU_KEY { views.gpu } else { views.cores })
+            return
+        }
+        Dashboard.upload(views.table, list.upload)
+        Dashboard.show(views.table, frame, list.scope, order.metric, order.ascending, !back, motion)
+        AppKit.hidden(views.scroll, Table.count(views.table) == 0)
+        let offer = list.scope == DOCKER && !back && frame is .Some(f) && !Dashboard.monitoring(f)
+        AppKit.hidden(views.docker, !offer)
+    }
+}
+
+test "beat strength tracks the selected system metric and stops on a gap" {
+    let sample = no_sample()
+    for key in [CPU_KEY, MEMORY_KEY, GPU_KEY, NETWORK_KEY] { assert heartbeat_strength(sample, key) == 0.0 }
+    sample.cpu = 25.0
+    sample.gpu = 81.0
+    sample.down = 50000.0
+    assert heartbeat_strength(sample, CPU_KEY) == 0.5
+    assert heartbeat_strength(sample, MEMORY_KEY) == 0.5
+    assert heartbeat_strength(sample, GPU_KEY) == 0.9
+    assert heartbeat_strength(sample, NETWORK_KEY) == 0.0
+    sample.up = 100000.0
+    assert heartbeat_strength(sample, NETWORK_KEY) == std.f64.sqrt(0.75)
+}

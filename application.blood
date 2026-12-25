@@ -1,0 +1,312 @@
+namespace pulse
+
+// All fields except the timer context stay on AppKit's main thread.
+@repr(C) @derive(Copy)
+priv struct AppState {
+    timer: Object
+    items: MenuItems
+    menu_open: bool
+    login_failed: bool
+}
+
+@repr(C) @derive(Copy)
+priv struct AppViews {
+    timeline: Object
+    sampler: Object
+    button: Object
+    menu: Object
+    panel: Object
+    dashboard: Object
+}
+
+priv extern service Launcher {
+    @objc_class("NSStatusBar") fn bars() -> Object
+    @objc("systemStatusBar") fn bar(cls: Object) -> Object
+    @objc("statusItemWithLength:") fn item(bar: Object, length: f64) -> Object
+    @objc("button") fn button(item: Object) -> Object
+    @objc("setImagePosition:") fn position(button: Object, mode: u64)
+    @objc("setImage:") fn image(button: Object, image: Object)
+    @objc("sendActionOn:") fn events(button: Object, mask: u64) -> i64
+    @objc_class("NSMenu") fn menus() -> Object
+    @objc_class("NSColorSpace") fn spaces() -> Object
+    @objc("sRGBColorSpace") fn srgb(cls: Object) -> Object
+    @objc("initWithContentRect:styleMask:backing:defer:")
+    fn panel(obj: Object, move bounds: Rect, style: u64, backing: u64, delay: bool) -> Object
+    @objc("setColorSpace:") fn color_space(panel: Object, space: Object)
+    @objc("setOpaque:") fn opaque(panel: Object, value: bool)
+    @objc("setHasShadow:") fn shadow(panel: Object, value: bool)
+    @objc("setHidesOnDeactivate:") fn auto_hide(panel: Object, value: bool)
+    @objc("setLevel:") fn level(panel: Object, level: i64)
+    @objc("setCollectionBehavior:") fn behavior(panel: Object, flags: u64)
+    @objc("setAcceptsMouseMovedEvents:") fn moves(panel: Object, flag: bool)
+    @objc("setDashboard:") fn dashboard(panel: Object, view: Object)
+    @objc("currentEvent") fn current(app: Object) -> Option<Object>
+    @objc("pinned") fn pinned(view: Object) -> bool
+    @objc("setPinned:") fn pin(view: Object, flag: bool)
+    @objc("arguments") fn arguments(info: Object) -> Object
+    @objc("containsObject:") fn contains(array: Object, value: Object) -> bool
+    @objc("live") fn live(timeline: Object) -> Object
+    @objc("append:") fn append(history: Object, frame: Object)
+    @objc("showNotice:") fn notice(view: Object, label: Object)
+    @objc("monitorDocker") fn docker(sampler: Object) -> bool
+    @objc("setMonitorDocker:") fn monitor(sampler: Object, flag: bool)
+    @objc_class("NSUserDefaults") fn defaults() -> Object
+    @objc("standardUserDefaults") fn preferences(cls: Object) -> Object
+    @objc("boolForKey:") fn flag(defaults: Object, key: Object) -> bool
+    @objc("setBool:forKey:") fn save(defaults: Object, value: bool, key: Object)
+    @objc_class("SMAppService") fn services() -> Object
+    @objc("mainAppService") fn service(cls: Object) -> Object
+    @objc("openSystemSettingsLoginItems") fn open_settings(cls: Object)
+    @objc("loginService") fn login(delegate: Object) -> Object
+    @objc("status") fn status(service: Object) -> i64
+    @objc("registerAndReturnError:") fn enable(service: Object, mut error: u64) -> bool
+    @objc("unregisterAndReturnError:") fn disable(service: Object, mut error: u64) -> bool
+    @objc("state") fn state(item: Object) -> i64
+    fn log(pattern: Object, ...description: Object) = "NSLog"
+    @c_symbol("pu_display_frame") fn display_frame() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_login_service") fn login_service() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+    @c_symbol("pu_open_login") fn open_login() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_toggle_login") fn toggle_login() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_menu_options") fn menu_options() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+    @c_symbol("pu_show_options") fn show_options() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_toggle_docker") fn toggle_docker() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_toggle_status") fn toggle_status() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_resign_key") fn resign_key() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_reopen") fn reopen() -> std.ffi.CFn<fn(Object, Selector, Object, bool) -> bool>
+    @c_symbol("pu_launch") fn launch() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_will_terminate") fn will_terminate() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_release_app") fn release_app() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+}
+
+priv fn register_application() needs { Runtime, AppKit, Launcher } {
+    let cls = Runtime.subclass(Runtime.object(), c"Pulse", 0)
+    add_storage<AppState>(cls, c"_puApp")
+    add_storage<AppViews>(cls, c"_puAppViews")
+    conform(cls, c"NSApplicationDelegate")
+    conform(cls, c"NSWindowDelegate")
+    method(cls, c"item", Runtime.property().raw(), c"@@:")
+    method(cls, c"panel", Runtime.property().raw(), c"@@:")
+    method(cls, c"dashboard", Runtime.property().raw(), c"@@:")
+    method(cls, c"displayFrame:", Launcher.display_frame().raw(), c"v@:@")
+    method(cls, c"loginService", Launcher.login_service().raw(), c"@@:")
+    method(cls, c"openLoginSettings:", Launcher.open_login().raw(), c"v@:@")
+    method(cls, c"toggleLogin:", Launcher.toggle_login().raw(), c"v@:@")
+    method(cls, c"options", Launcher.menu_options().raw(), c"@@:")
+    method(cls, c"showOptions:", Launcher.show_options().raw(), c"v@:@")
+    method(cls, c"toggleDocker:", Launcher.toggle_docker().raw(), c"v@:@")
+    method(cls, c"toggle:", Launcher.toggle_status().raw(), c"v@:@")
+    method(cls, c"windowDidResignKey:", Launcher.resign_key().raw(), c"v@:@")
+    method(cls, c"applicationShouldHandleReopen:hasVisibleWindows:", Launcher.reopen().raw(), c"B@:@B")
+    method(cls, c"applicationDidFinishLaunching:", Launcher.launch().raw(), c"v@:@")
+    method(cls, c"applicationWillTerminate:", Launcher.will_terminate().raw(), c"v@:@")
+    method(cls, c"dealloc", Launcher.release_app().raw(), c"v@:")
+    register_record(cls, c"_puApp")
+}
+
+priv fn app_state(delegate: Object) -> std.ffi.MutPtr<AppState> needs { Runtime, std.Unsafe } {
+    record_data<AppState>(delegate)
+}
+
+priv fn app_views(delegate: Object) -> AppViews needs { Runtime, std.Unsafe } {
+    storage<AppViews>(delegate, c"_puAppViews").read()
+}
+
+priv fn new_panel(owner: Object, dashboard: Object) -> Object
+        needs { Runtime, AppKit, Menu, Launcher, Table, Control } {
+    // Borderless nonactivating panel with double buffering. The window
+    // moves to the active space and can appear over a full-screen window.
+    let panel = Launcher.panel(Runtime.alloc(Runtime.named(c"PUPanel")), Menu.bounds(dashboard), 128, 2, true)
+    defer Runtime.release(panel)
+    keep(owner, c"panel", .Some(panel))
+    Launcher.color_space(panel, Launcher.srgb(Launcher.spaces()))
+    AppKit.title(panel, text(c"Pulse"))
+    Table.delegate(panel, owner)
+    Launcher.opaque(panel, false)
+    Table.background(panel, Table.clear(Control.colors()))
+    Launcher.shadow(panel, true)
+    Launcher.auto_hide(panel, false)
+    Launcher.level(panel, 25)
+    Launcher.behavior(panel, 266)
+    Launcher.moves(panel, true)
+    Launcher.dashboard(panel, dashboard)
+    panel
+}
+
+priv fn status_button(owner: Object, timeline: Object)
+        -> Object needs { Runtime, AppKit, Launcher, Paint, Buttons, Heart, Status, Path, std.Unsafe } {
+    let item = Launcher.item(Launcher.bar(Launcher.bars()), 94.0)
+    keep(owner, c"item", .Some(item))
+    let button = Launcher.button(item)
+    Launcher.position(button, 2) // NSImageLeft
+    Buttons.font(button, digits(12.0, Paint.semibold().read()))
+    Launcher.image(button, status_image(Launcher.live(timeline)))
+    let _ = Launcher.events(button, 20) // Left and right mouse up
+    button
+}
+
+priv fn defaults() -> Object needs { Launcher } { Launcher.preferences(Launcher.defaults()) }
+
+@c_fn("pu_launch")
+priv fn launch(this: Object, cmd: Selector, note: Option<Object>) {
+    provide { Runtime, AppKit, Application, Launcher, Paint, Buttons, Heart, Status, Path, Chart, Menu, Table, Control,
+              Timer, Queue, Panel, std.Unsafe } {
+        let timeline = Runtime.new(Runtime.named(c"PUTimeline"))
+        defer Runtime.release(timeline)
+        keep(this, c"timeline", .Some(timeline))
+        let sampler = Runtime.new(Runtime.named(c"PUSampler"))
+        defer Runtime.release(sampler)
+        keep(this, c"sampler", .Some(sampler))
+        Launcher.monitor(sampler, Launcher.flag(defaults(), text(c"MonitorLocalDocker")))
+        let button = status_button(this, timeline)
+        let options = Runtime.new(Launcher.menus())
+        defer Runtime.release(options)
+        keep(this, c"menu", .Some(options))
+        let items = menu(options, button, this)
+        let dashboard = Application.init(Runtime.alloc(Runtime.named(c"PUDashboard")), timeline)
+        defer Runtime.release(dashboard)
+        keep(this, c"dashboard", .Some(dashboard))
+        let panel = new_panel(this, dashboard)
+        storage<AppViews>(this, c"_puAppViews").write(AppViews { timeline, sampler, button, menu: options, panel, dashboard })
+        let timer = start_sampling(sampler)
+        app_state(this).write(AppState { timer, items, menu_open: false, login_failed: false })
+        let args = Launcher.arguments(Chart.info(Chart.info_class()))
+        let pinned = Launcher.contains(args, text(c"--pin"))
+        Launcher.pin(dashboard, pinned)
+        if pinned || Launcher.contains(args, text(c"--show")) { toggle(this) }
+    }
+}
+
+@c_fn("pu_will_terminate")
+priv fn will_terminate(this: Object, cmd: Selector, note: Option<Object>) {
+    provide { Runtime, Timer, std.Unsafe } { stop_sampling(this) }
+}
+
+@c_fn("pu_release_app")
+priv fn release_app(this: Object, cmd: Selector) {
+    provide { Runtime, Timer, std.Unsafe } {
+        stop_sampling(this)
+        Runtime.dealloc(this, Runtime.named(c"Pulse"))
+    }
+}
+
+@c_fn("pu_display_frame")
+priv fn display_frame(this: Object, cmd: Selector, frame: Object) {
+    provide { Runtime, AppKit, Launcher, Status, Time, Format, Control, Collections, Heart, Paint, Path, Menu, View, Filter, std.Unsafe } {
+        let ui = app_views(this)
+        let history = Launcher.live(ui.timeline)
+        Launcher.append(history, frame)
+        let sample = Time.sample(frame)
+        let cpu = reading(CPU_KEY, sample.cpu)
+        let title = Filter.append(text(c" "), cpu)
+        if !AppKit.equal(AppKit.read_title(ui.button), title) { AppKit.title(ui.button, title) }
+        Launcher.image(ui.button, status_image(history))
+        let summary = join([text(c"Pulse  ·  CPU "), cpu, text(c"  ·  Memory "), reading(MEMORY_KEY, sample.memory)])
+        Control.label(ui.button, summary)
+        if Menu.visible(ui.panel) && !app_state(this).read().menu_open && !Time.inspecting(ui.timeline) {
+            View.refresh(ui.dashboard, true)
+        }
+    }
+}
+
+@c_fn("pu_login_service")
+priv fn login_service(this: Object, cmd: Selector) -> Object {
+    provide { Launcher } { Launcher.service(Launcher.services()) }
+}
+
+priv fn update_menu(delegate: Object) -> Object needs { Runtime, AppKit, Launcher, Menu, std.Unsafe } {
+    let state = app_state(delegate).read()
+    let ui = app_views(delegate)
+    let status = Launcher.status(Launcher.login(delegate))
+    menu_state(state.items, MenuState { enabled: status == 1, pending: status == 2,
+               needs_settings: state.login_failed || status == 3, docker: Launcher.docker(ui.sampler) })
+    ui.menu
+}
+
+@c_fn("pu_open_login")
+priv fn open_login(this: Object, cmd: Selector, sender: Option<Object>) {
+    provide { Launcher } { Launcher.open_settings(Launcher.services()) }
+}
+
+@c_fn("pu_toggle_login")
+priv fn toggle_login(this: Object, cmd: Selector, sender: Object) {
+    provide { Runtime, AppKit, Launcher, Review, Menu, std.Unsafe } {
+        let service = Launcher.login(this)
+        let error: u64 = 0
+        let ok = if Launcher.state(sender) == 0 { Launcher.enable(service, mut error) } else { Launcher.disable(service, mut error) }
+        let slot = app_state(this)
+        let state = slot.read()
+        state.login_failed = !ok
+        slot.write(state)
+        let _ = update_menu(this)
+        let setting = Launcher.state(sender)
+        let message = if setting == -1 { c"Allow Pulse in System Settings › Login Items" }
+            else if !ok {
+                if error != 0 { Launcher.log(text(c"Open at Login: %@"), Review.message(Object { raw: error })) }
+                c"Could not change Open at Login. Check Login Items."
+            } else if setting == 1 { c"Pulse will open at login" }
+            else { c"Open at Login is off" }
+        Launcher.notice(app_views(this).dashboard, text(message))
+    }
+}
+
+@c_fn("pu_menu_options")
+priv fn menu_options(this: Object, cmd: Selector) -> Object {
+    provide { Runtime, AppKit, Launcher, Menu, std.Unsafe } { update_menu(this) }
+}
+
+priv fn menu_visible(owner: Object, visible: bool) needs { Runtime, std.Unsafe } {
+    let slot = app_state(owner)
+    let state = slot.read()
+    state.menu_open = visible
+    slot.write(state)
+}
+
+@c_fn("pu_show_options")
+priv fn show_options(this: Object, cmd: Selector, button: Object) {
+    provide { Runtime, AppKit, Menu, Launcher, std.Unsafe } {
+        menu_visible(this, true)
+        defer menu_visible(this, false)
+        popup(update_menu(this), button)
+    }
+}
+
+@c_fn("pu_toggle_docker")
+priv fn toggle_docker(this: Object, cmd: Selector, sender: Object) {
+    provide { Runtime, AppKit, Launcher, std.Unsafe } {
+        let sampler = app_views(this).sampler
+        let monitor = sender.raw != app_state(this).read().items.docker.raw || !Launcher.docker(sampler)
+        Launcher.monitor(sampler, monitor)
+        Launcher.save(defaults(), monitor, text(c"MonitorLocalDocker"))
+    }
+}
+
+priv fn toggle(delegate: Object) needs { Runtime, Application, Launcher, Panel, Menu, std.Unsafe } {
+    let ui = app_views(delegate)
+    if Launcher.current(app()) is .Some(event) &&
+       (Panel.event_type(event) == 4 || (Application.flags(event) & CONTROL_KEY) != 0) {
+        Application.options(delegate, ui.button)
+        return
+    }
+    toggle_panel(ui.button, ui.panel, ui.dashboard)
+}
+
+@c_fn("pu_toggle_status")
+priv fn toggle_status(this: Object, cmd: Selector, sender: Option<Object>) {
+    provide { Runtime, Application, Launcher, Panel, Menu, std.Unsafe } { toggle(this) }
+}
+
+@c_fn("pu_resign_key")
+priv fn resign_key(this: Object, cmd: Selector, note: Option<Object>) {
+    provide { Runtime, Launcher, Menu, std.Unsafe } {
+        let ui = app_views(this)
+        if !Launcher.pinned(ui.dashboard) && !app_state(this).read().menu_open { Menu.hide(ui.panel, .None) }
+    }
+}
+
+@c_fn("pu_reopen")
+priv fn reopen(this: Object, cmd: Selector, sender: Object, visible: bool) -> bool {
+    provide { Runtime, Application, Launcher, Panel, Menu, std.Unsafe } {
+        if !Menu.visible(app_views(this).panel) { toggle(this) }
+        true
+    }
+}

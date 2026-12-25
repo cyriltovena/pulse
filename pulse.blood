@@ -25,8 +25,7 @@ priv fn cpu_share(user: u64, system: u64, idle: u64) -> CPU {
 
 // Slot zero is the whole machine, then one slot per logical processor.
 // Sum tick deltas before division: each core need not have the same total.
-@export("pulse_update")
-pub fn update(prev: [u32], now: [u32], mut out: [CPU]) -> f64 {
+priv fn update_ticks(prev: [u32], now: [u32], mut out: [CPU]) -> f64 {
     let count = now.len() / 4
     if count == 0 || count * 4 != now.len() || prev.len() != now.len() || out.len() <= count {
         return -1.0
@@ -48,8 +47,7 @@ pub fn update(prev: [u32], now: [u32], mut out: [CPU]) -> f64 {
     out[0].busy
 }
 
-@export("pulse_rate")
-pub fn rate(prev: u64, now: u64, seconds: f64) -> f64 {
+priv fn counter_rate(prev: u64, now: u64, seconds: f64) -> f64 {
     if now < prev || seconds <= 0.0 { return -1.0 }
     (now - prev).to_f64() / seconds
 }
@@ -93,11 +91,6 @@ priv fn nearest(history: [Sample], time: f64) -> u64 {
     history.len()
 }
 
-@export("pulse_value")
-pub fn value(sample: Sample, metric: u32) -> f64 {
-    metric_value(sample, metric)
-}
-
 priv fn metric_value(sample: Sample, metric: u32) -> f64 {
     match metric {
         0 => sample.cpu
@@ -114,13 +107,14 @@ pub struct ChartPoint { pub time: f64, pub value: f64 }
 @repr(C) @derive(Copy)
 pub struct Plot { pub count: u64, pub low: f64, pub high: f64 }
 
-// Cross the native boundary once per trace. Keep missing readings in the
-// output to break the path, but exclude them from the scale.
-@export("pulse_plot")
-pub fn plot(history: [Sample], metric: u32, since: f64, until: f64, mut points: [ChartPoint]) -> Plot {
+// Read each sample directly from its owner. Missing readings break the
+// trace, but do not change the scale.
+priv fn plot(count: u64, metric: u32, since: f64, until: f64, mut points: [ChartPoint],
+             sample_at: |u64| -> Sample from { sample_at }) -> Plot {
     let result = Plot { count: 0, low: -1.0, high: 0.0 }
-    if points.len() < history.len() { return result }
-    for sample in history {
+    if points.len() < count { return result }
+    for i in 0..count {
+        let sample = sample_at(i)
         if sample.time < since { continue }
         if sample.time > until { break }
         let v = metric_value(sample, metric)
@@ -181,31 +175,31 @@ test "CPU wrap, all states, idle and missing counters" {
     let a: Vec<u32> = [4294967295, 0, 0, 0]
     let b: Vec<u32> = [1, 2, 6, 0]
     let cores = [cpu_share(0, 0, 0) for _ in 0..2]
-    assert update(a, b, mut cores) == 40.0
+    assert update_ticks(a, b, mut cores) == 40.0
     assert cores[1].user == 20.0 && cores[1].system == 20.0
-    assert update(b, [1, 2, 8, 0], mut cores) == 0.0
-    assert update(b, [1, 2, 6, 9], mut cores) == 100.0
+    assert update_ticks(b, [1, 2, 8, 0], mut cores) == 0.0
+    assert update_ticks(b, [1, 2, 6, 9], mut cores) == 100.0
     assert cores[0].user == 100.0
-    assert update(b, b, mut cores) < 0.0
-    assert update([], b, mut cores) < 0.0
+    assert update_ticks(b, b, mut cores) < 0.0
+    assert update_ticks([], b, mut cores) < 0.0
 }
 
 test "CPU detail weights ticks and preserves missing cores" {
     let a: Vec<u32> = [0 for _ in 0..12]
     let b: Vec<u32> = [1, 1, 0, 0, 0, 2, 6, 0, 0, 0, 0, 0]
     let out = [cpu_share(0, 0, 0) for _ in 0..4]
-    assert update(a, b, mut out) == 40.0
+    assert update_ticks(a, b, mut out) == 40.0
     assert out[0].user == 10.0 && out[0].system == 30.0
     assert out[1].busy == 100.0 && out[2].busy == 25.0 && out[3].busy < 0.0
-    assert update(b, a, mut out[0..3]) < 0.0
-    assert update([1, 2, 3], [3, 4, 5], mut out) < 0.0
+    assert update_ticks(b, a, mut out[0..3]) < 0.0
+    assert update_ticks([1, 2, 3], [3, 4, 5], mut out) < 0.0
 }
 
 test "rate accounts for timer drift and a counter reset" {
-    assert rate(50, 200, 1.5) == 100.0
-    assert rate(200, 200, 0.5) == 0.0
-    assert rate(200, 100, 1.0) < 0.0
-    assert rate(1, 2, 0.0) < 0.0
+    assert counter_rate(50, 200, 1.5) == 100.0
+    assert counter_rate(200, 200, 0.5) == 0.0
+    assert counter_rate(200, 100, 1.0) < 0.0
+    assert counter_rate(1, 2, 0.0) < 0.0
 }
 
 priv fn point(time: f64, cpu: f64) -> Sample {
@@ -233,7 +227,7 @@ test "scrub to the closest actual sample, skip holes and find the visible peak" 
     assert peak(h, 0, 0.0, 9.0) == 0 && peak(h, 0, 1.0, 9.0) == 2
     assert peak(h, 0, 1.0, 7.0) == 1
     assert peak(h, 2, 0.0, 9.0) == h.len()
-    assert value(h[1], 3) == 30.0
+    assert metric_value(h[1], 3) == 30.0
 }
 
 test "a narrow spike stays selectable in a dense view without filling in a gap" {
@@ -250,13 +244,13 @@ test "a narrow spike stays selectable in a dense view without filling in a gap" 
 test "plot keeps window edges, time gaps and missing values out of the scale" {
     let h = [point(0.0, 98.0), point(1.0, 22.0), point(2.0, -1.0), point(6.0, 0.0), point(7.0, 99.0)]
     let points = [ChartPoint { time: 0.0, value: 0.0 } for _ in 0..5]
-    let cpu = plot(h, 0, 1.0, 6.0, mut points)
+    let cpu = plot(h.len(), 0, 1.0, 6.0, mut points, { i => h[i] })
     assert cpu.count == 3 && cpu.low == 0.0 && cpu.high == 22.0
     assert points[0].time == 1.0 && points[1].value < 0.0 && points[2].time == 6.0
-    let gpu = plot(h, 2, 0.0, 7.0, mut points)
+    let gpu = plot(h.len(), 2, 0.0, 7.0, mut points, { i => h[i] })
     assert gpu.count == 5 && gpu.low < 0.0 && gpu.high == 0.0
-    let net = plot(h, 3, 0.0, 7.0, mut points)
+    let net = plot(h.len(), 3, 0.0, 7.0, mut points, { i => h[i] })
     assert net.low == 30.0 && net.high == 30.0 && points[4].value == 30.0
-    assert plot(h, 1, 8.0, 9.0, mut points).count == 0
-    assert plot(h, 0, 0.0, 7.0, mut points[0..2]).count == 0
+    assert plot(h.len(), 1, 8.0, 9.0, mut points, { i => h[i] }).count == 0
+    assert plot(h.len(), 0, 0.0, 7.0, mut points[0..2], { i => h[i] }).count == 0
 }

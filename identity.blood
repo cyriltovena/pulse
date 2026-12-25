@@ -1,0 +1,160 @@
+namespace pulse
+
+@repr(C) @derive(Copy)
+priv struct ProcessInfo { usage: Process, identity: Object, agent: Object }
+
+priv extern service Identity {
+    @objc_class("NSRunningApplication") fn applications() -> Object
+    @objc("runningApplicationWithProcessIdentifier:") fn running(cls: Object, pid: i32) -> Option<Object>
+    @objc("localizedName") fn label(app: Object) -> Option<Object>
+    @objc("bundleIdentifier") fn bundle(app: Object) -> Option<Object>
+    @objc("executable") fn executable(label: Object) -> Object
+    @objc("appName") fn app_name(label: Object) -> Option<Object>
+    @objc("rangeOfString:") fn range(path: Object, section: Object) -> IndexRange
+    @objc("substringToIndex:") fn prefix(path: Object, end: u64) -> Object
+    @objc("lastPathComponent") fn file(path: Object) -> Object
+    @objc("stringByDeletingPathExtension") fn stem(name: Object) -> Object
+    @objc_class("NSURL") fn urls() -> Object
+    @objc("fileURLWithPath:isDirectory:") fn url(cls: Object, path: Object, directory: bool) -> Object
+    fn bundle_info(url: Object) -> Option<Object> = "CFBundleCopyInfoDictionaryForURL"
+    fn path(pid: i32, @ptr mut bytes: [u8], capacity: u32) -> i32 = "proc_pidpath"
+    @c_symbol("pu_init_process") fn init_process() -> std.ffi.CFn<fn(Object, Selector, move Process, Option<Object>, Option<Object>) -> Option<Object>>
+    @c_symbol("pu_process_usage") fn usage() -> std.ffi.CFn<fn(Object, Selector) -> Process>
+    @c_symbol("pu_init_identity") fn init_identity() -> std.ffi.CFn<fn(Object, Selector, i32, Object) -> Option<Object>>
+    @c_symbol("pu_process_name") fn process_name() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+    @c_symbol("pu_process_app") fn process_app() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+    @c_symbol("pu_process_bundle") fn process_bundle() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_process_agent") fn process_agent() -> std.ffi.CFn<fn(Object, Selector) -> Option<Object>>
+    @c_symbol("pu_set_parent") fn set_parent() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_release_process") fn release_process() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+}
+
+priv fn register_identity() needs { Runtime, AppKit, Identity } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUIdentity", 0)
+    method(cls, c"initWithPID:executable:", Identity.init_identity().raw(), c"@@:i@")
+    method(cls, c"name", Runtime.property().raw(), c"@@:")
+    method(cls, c"appName", Runtime.property().raw(), c"@@:")
+    method(cls, c"bundleID", Runtime.property().raw(), c"@@:")
+    method(cls, c"executable", Runtime.property().raw(), c"@@:")
+    Runtime.register(cls)
+
+    cls = Runtime.subclass(Runtime.object(), c"PUProcess", 0)
+    add_storage<ProcessInfo>(cls, c"_puProcess")
+    method(cls, c"initWithUsage:identity:agent:", Identity.init_process().raw(), c"@@:{pulse_Process=IIQQQdII}@@")
+    method(cls, c"usage", Identity.usage().raw(), c"{pulse_Process=IIQQQdII}@:")
+    method(cls, c"name", Identity.process_name().raw(), c"@@:")
+    method(cls, c"appName", Identity.process_app().raw(), c"@@:")
+    method(cls, c"bundleID", Identity.process_bundle().raw(), c"@@:")
+    method(cls, c"agent", Identity.process_agent().raw(), c"@@:")
+    method(cls, c"parent", Runtime.property().raw(), c"@@:")
+    method(cls, c"setParent:", Identity.set_parent().raw(), c"v@:@")
+    method(cls, c"dealloc", Identity.release_process().raw(), c"v@:")
+    register_record(cls, c"_puProcess")
+}
+
+// The kernel can truncate long helper names. Only associate a helper with
+// a bundle when its executable matches. Discard the path immediately.
+priv fn resolve_helper(identity: Object, pid: i32) needs { Runtime, NS, AppKit, Identity, Registry, Filter } {
+    let buffer: [u8; 4096] = [0; 4096]
+    if Identity.path(pid, mut buffer, 4096) <= 0 { return }
+    let path = terminated_string(buffer) ?? return
+    let range = Identity.range(path, text(c".app/Contents/"))
+    if range.start == NOT_FOUND { return }
+    let bundle = Identity.prefix(path, range.start + 4)
+    let info = Identity.bundle_info(Identity.url(Identity.urls(), bundle, true)) ?? return
+    defer Registry.drop(info)
+    let exe = NS.get(info, text(c"CFBundleExecutable")) ?? return
+    if !Registry.is_kind(exe, AppKit.string()) || NS.length(exe) == 0 { return }
+    let binary = Identity.file(path)
+    if !AppKit.equal(binary, exe) && !NS.prefix(binary, Filter.append(exe, text(c" Helper"))) { return }
+    let app = Identity.stem(Identity.file(bundle))
+    if NS.get(info, text(c"CFBundleIdentifier")) is .Some(id) && Registry.is_kind(id, AppKit.string()) {
+        keep(identity, c"bundleID", .Some(id))
+    }
+    keep(identity, c"appName", .Some(app))
+    keep(identity, c"name", .Some(Filter.append(app, NS.from(binary, NS.length(exe)))))
+}
+
+@c_fn("pu_init_identity")
+pub fn init_identity(this: Object, cmd: Selector, pid: i32, executable: Object) -> Option<Object> {
+    provide { Runtime, AppKit, NS, Identity, Registry, Filter } {
+        let obj = Runtime.init(this, Runtime.named(c"PUIdentity")) ?? return .None
+        keep(obj, c"executable", .Some(executable))
+        let app = Identity.running(Identity.applications(), pid)
+        let name = if app is .Some(a) { Identity.label(a) ?? executable } else { executable }
+        keep(obj, c"name", .Some(name))
+        if app is .Some(a) && Identity.bundle(a) is .Some(bundle) {
+            keep(obj, c"bundleID", .Some(bundle))
+        } else if NS.length(executable) > 0 { resolve_helper(obj, pid) }
+        .Some(obj)
+    }
+}
+
+priv fn display_name(row: Process, identity: Option<Object>, agent: Option<Object>) -> Object needs { NS, Rows, AppKit } {
+    if row.agent == row.pid {
+        if agent is .Some(label) && NS.length(label) != 0 { return label }
+    } else if identity is .Some(item) {
+        let name = Rows.name(item)
+        if NS.length(name) != 0 { return name }
+    }
+    text(c"Unknown process")
+}
+
+@c_fn("pu_init_process")
+pub fn init_process(this: Object, cmd: Selector, move usage: Process, identity: Option<Object>, agent: Option<Object>) -> Option<Object> {
+    provide { Runtime, std.Unsafe } {
+        let obj = Runtime.init(this, Runtime.named(c"PUProcess")) ?? return .None
+        record_data<ProcessInfo>(obj).write(ProcessInfo { usage, identity: owned(identity), agent: owned(agent) })
+        .Some(obj)
+    }
+}
+
+@c_fn("pu_release_process")
+pub fn release_process(this: Object, cmd: Selector) {
+    provide { Runtime, std.Unsafe } {
+        let info = record_data<ProcessInfo>(this).read()
+        release_object(info.identity)
+        release_object(info.agent)
+        Runtime.dealloc(this, Runtime.named(c"PUProcess"))
+    }
+}
+
+@c_fn("pu_process_usage")
+pub fn row_usage(this: Object, cmd: Selector) -> Process {
+    provide { Runtime, std.Unsafe } { record_data<ProcessInfo>(this).read().usage }
+}
+
+@c_fn("pu_process_name")
+pub fn process_name(this: Object, cmd: Selector) -> Object {
+    provide { Runtime, AppKit, NS, Rows, std.Unsafe } {
+        let info = record_data<ProcessInfo>(this).read()
+        display_name(info.usage, optional(info.identity), optional(info.agent))
+    }
+}
+
+@c_fn("pu_process_app")
+pub fn process_app(this: Object, cmd: Selector) -> Object {
+    provide { Runtime, AppKit, NS, Rows, Identity, std.Unsafe } {
+        let info = record_data<ProcessInfo>(this).read()
+        if info.identity.raw != 0 && Identity.app_name(info.identity) is .Some(app) { return app }
+        display_name(info.usage, optional(info.identity), optional(info.agent))
+    }
+}
+
+@c_fn("pu_process_bundle")
+pub fn process_bundle(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, Rows, std.Unsafe } {
+        let info = record_data<ProcessInfo>(this).read()
+        if info.identity.raw != 0 { Rows.bundle(info.identity) } else { .None }
+    }
+}
+
+@c_fn("pu_process_agent")
+pub fn process_agent(this: Object, cmd: Selector) -> Option<Object> {
+    provide { Runtime, std.Unsafe } { optional(record_data<ProcessInfo>(this).read().agent) }
+}
+
+@c_fn("pu_set_parent")
+pub fn set_parent(this: Object, cmd: Selector, parent: Option<Object>) {
+    provide { Runtime, AppKit } { keep(this, c"parent", parent) }
+}

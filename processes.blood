@@ -46,8 +46,7 @@ priv fn agent_parent(rows: [Process], index: u64) -> u32 {
 
 // Both lists are sorted by PID. CPU time and elapsed time use the same Mach
 // timebase. Use whole-machine percentages, like the system CPU chart.
-@export("pulse_processes")
-pub fn processes(prev: [Process], mut now: [Process], elapsed: u64, cores: u32) -> f64 {
+priv fn processes(prev: [Process], mut now: [Process], elapsed: u64, cores: u32) -> f64 {
     let j: u64 = 0
     let capacity = elapsed.to_f64() * cores.to_f64()
     let attributed: f64 = -1.0

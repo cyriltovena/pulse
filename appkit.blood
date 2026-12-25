@@ -6,11 +6,11 @@ namespace pulse
 pub struct Object { priv raw: u64 }
 
 @repr(transparent) @derive(Copy)
-priv struct Selector { priv raw: u64 }
+pub struct Selector { priv raw: u64 }
 
 // On arm64, AppKit passes NSRect, NSPoint and NSSize by value.
 @repr(C) @derive(Copy)
-priv struct Rect { x: f64, y: f64, width: f64, height: f64 }
+pub struct Rect { x: f64, y: f64, width: f64, height: f64 }
 
 priv fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     Rect { x, y, width, height }

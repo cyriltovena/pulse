@@ -1,0 +1,382 @@
+namespace pulse
+
+// A frame owns one array of immutable observations. Retain the identity
+// inline so thousands of rows do not each need a side table.
+@repr(C) @derive(Copy)
+priv struct Observation { row: Process, identity: Object }
+
+@repr(C) @derive(Copy)
+priv struct FrameData {
+    records: Object
+    roots: Object
+    visible: u64
+    total: u64
+    agents: u64
+    attributed: f64
+    monitoring: bool
+}
+
+priv extern service Frame {
+    @objc("bytes") fn loads(data: Object) -> std.ffi.Ptr<CPU>
+    @objc("getObjects:range:") fn borrow(records: Object, @ptr mut refs: [u64], move range: IndexRange)
+    @objc("mutableBytes") fn rows(data: Object) -> std.ffi.MutPtr<Process>
+    @objc("mutableBytes") fn mask(data: Object) -> std.ffi.MutPtr<u8>
+    @objc("initWithUsage:identity:agent:") fn process(obj: Object, move row: Process, identity: Object, agent: Option<Object>) -> Object
+    @objc("processAt:") fn at(frame: Object, index: u64) -> Option<Object>
+    @objc("setParent:") fn set_parent(process: Object, parent: Option<Object>)
+    @objc("ownerIndex") fn owner(port: Object) -> u32
+    @objc("checkedOwnerAt:") fn checked(sockets: Object, index: u64) -> bool
+    @c_symbol("pu_set_frame_item") fn set_item() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_free_observation") fn free_observation() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_init_observation") fn init_observation() -> std.ffi.CFn<fn(Object, Selector, move Process, Object) -> Option<Object>>
+    @c_symbol("pu_init_frame") fn init_frame() -> std.ffi.CFn<fn(Object, Selector, move Sample) -> Option<Object>>
+    @c_symbol("pu_frame_sample") fn frame_sample() -> std.ffi.CFn<fn(Object, Selector) -> Sample>
+    @c_symbol("pu_total_load") fn total_load() -> std.ffi.CFn<fn(Object, Selector) -> CPU>
+    @c_symbol("pu_load_for") fn load_for() -> std.ffi.CFn<fn(Object, Selector, u64) -> CPU>
+    @c_symbol("pu_usage_for") fn usage_for() -> std.ffi.CFn<fn(Object, Selector, move Process) -> Process>
+    @c_symbol("pu_process_for") fn process_for() -> std.ffi.CFn<fn(Object, Selector, move Process) -> Option<Object>>
+    @c_symbol("pu_children_of") fn children_of() -> std.ffi.CFn<fn(Object, Selector, move Process) -> Object>
+    @c_symbol("pu_ports_for") fn ports_for() -> std.ffi.CFn<fn(Object, Selector, move Process) -> Object>
+    @c_symbol("pu_checked_ports") fn checked_ports() -> std.ffi.CFn<fn(Object, Selector, move Process) -> bool>
+    @c_symbol("pu_frame_visible") fn frame_visible() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_frame_total") fn frame_total() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_frame_agents") fn frame_agents() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_attributed_cpu") fn attributed_cpu() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_frame_monitoring") fn frame_monitoring() -> std.ffi.CFn<fn(Object, Selector) -> bool>
+    @c_symbol("pu_assign_records") fn assign_records() -> std.ffi.CFn<fn(Object, Selector, Object, Object) -> ()>
+    @c_symbol("pu_process_at") fn process_at() -> std.ffi.CFn<fn(Object, Selector, u64) -> Option<Object>>
+    @c_symbol("pu_with_parent") fn with_parent() -> std.ffi.CFn<fn(Object, Selector, u64) -> Option<Object>>
+    @c_symbol("pu_port_process") fn port_process() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
+    @c_symbol("pu_process_data") fn process_data() -> std.ffi.CFn<fn(Object, Selector) -> Object>
+    @c_symbol("pu_matches_filter") fn matches_filter() -> std.ffi.CFn<fn(Object, Selector, Option<Object>, bool) -> Option<Object>>
+    @c_symbol("pu_frame_cores") fn frame_cores() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+}
+
+priv fn register_frame() needs { Runtime, AppKit, Frame } {
+    let cls = Runtime.subclass(Runtime.object(), c"PURecord", 0)
+    add_storage<Observation>(cls, c"_puRecord")
+    method(cls, c"initWithRow:identity:", Frame.init_observation().raw(), c"@@:{pulse_Process=IIQQQdII}@")
+    method(cls, c"dealloc", Frame.free_observation().raw(), c"v@:")
+    register_record(cls, c"_puRecord")
+
+    cls = Runtime.subclass(Runtime.object(), c"PUFrame", 0)
+    add_storage<Sample>(cls, c"_puSample")
+    add_storage<FrameData>(cls, c"_puFrame")
+    method(cls, c"initWithSample:", Frame.init_frame().raw(), c"@@:{pulse_Sample=ddddddd}")
+    method(cls, c"sample", Frame.frame_sample().raw(), c"{pulse_Sample=ddddddd}@:")
+    method(cls, c"cpuTotal", Frame.total_load().raw(), c"{pulse_CPU=ddd}@:")
+    method(cls, c"coreAt:", Frame.load_for().raw(), c"{pulse_CPU=ddd}@:Q")
+    method(cls, c"usageMatching:", Frame.usage_for().raw(), c"{pulse_Process=IIQQQdII}@:{pulse_Process=IIQQQdII}")
+    method(cls, c"processMatching:", Frame.process_for().raw(), c"@@:{pulse_Process=IIQQQdII}")
+    method(cls, c"childrenOf:", Frame.children_of().raw(), c"@@:{pulse_Process=IIQQQdII}")
+    method(cls, c"portsFor:", Frame.ports_for().raw(), c"@@:{pulse_Process=IIQQQdII}")
+    method(cls, c"checkedPortsFor:", Frame.checked_ports().raw(), c"B@:{pulse_Process=IIQQQdII}")
+    method(cls, c"visible", Frame.frame_visible().raw(), c"Q@:")
+    method(cls, c"total", Frame.frame_total().raw(), c"Q@:")
+    method(cls, c"agents", Frame.frame_agents().raw(), c"Q@:")
+    method(cls, c"attributedCPU", Frame.attributed_cpu().raw(), c"d@:")
+    method(cls, c"monitoringDocker", Frame.frame_monitoring().raw(), c"B@:")
+    method(cls, c"setRecords:agents:", Frame.assign_records().raw(), c"v@:@@")
+    method(cls, c"processAt:", Frame.process_at().raw(), c"@@:Q")
+    method(cls, c"withParentAt:", Frame.with_parent().raw(), c"@@:Q")
+    method(cls, c"ownerOfPort:", Frame.port_process().raw(), c"@@:@")
+    method(cls, c"processData", Frame.process_data().raw(), c"@@:")
+    method(cls, c"matchesForFilter:agentsOnly:", Frame.matches_filter().raw(), c"@@:@B")
+    method(cls, c"coreCount", Frame.frame_cores().raw(), c"Q@:")
+    method(cls, c"coreData", Runtime.property().raw(), c"@@:")
+    method(cls, c"sockets", Runtime.property().raw(), c"@@:")
+    method(cls, c"traffic", Runtime.property().raw(), c"@@:")
+    method(cls, c"docker", Runtime.property().raw(), c"@@:")
+    method(cls, c"graphics", Runtime.property().raw(), c"@@:")
+    method(cls, c"records", Runtime.property().raw(), c"@@:")
+    method(cls, c"setSockets:", Frame.set_item().raw(), c"v@:@")
+    method(cls, c"setTraffic:", Frame.set_item().raw(), c"v@:@")
+    method(cls, c"setDocker:", Frame.set_item().raw(), c"v@:@")
+    method(cls, c"setGraphics:", Frame.set_item().raw(), c"v@:@")
+    method(cls, c"setCoreData:", Frame.set_item().raw(), c"v@:@")
+    register_record(cls, c"_puSample")
+    assert Runtime.offset(Runtime.ivar(cls, c"_puFrame")).to_u64() == frame_offset()
+}
+
+@c_fn("pu_init_observation")
+pub fn init_observation(this: Object, cmd: Selector, move row: Process, identity: Object) -> Option<Object> {
+    provide { Runtime, std.Unsafe } {
+        let obj = Runtime.init(this, Runtime.named(c"PURecord")) ?? return .None
+        record_data<Observation>(obj).write(Observation { row, identity: Runtime.retain(identity) })
+        .Some(obj)
+    }
+}
+
+@c_fn("pu_free_observation")
+pub fn free_observation(this: Object, cmd: Selector) {
+    provide { Runtime, std.Unsafe } {
+        release_object(record_data<Observation>(this).read().identity)
+        Runtime.dealloc(this, Runtime.named(c"PURecord"))
+    }
+}
+
+priv fn frame_offset() -> u64 needs { Runtime } {
+    Runtime.size(Runtime.object()) + std.mem.size_of<Sample>()
+}
+
+priv fn frame_data(frame: Object) -> std.ffi.MutPtr<FrameData> needs { Runtime, std.Unsafe } {
+    std.ffi.MutPtr.from_raw<FrameData>(frame.raw + frame_offset())
+}
+
+@c_fn("pu_init_frame")
+pub fn init_frame(this: Object, cmd: Selector, move sample: Sample) -> Option<Object> {
+    provide { Runtime, std.Unsafe } {
+        let obj = Runtime.init(this, Runtime.named(c"PUFrame")) ?? return .None
+        record_data<Sample>(obj).write(sample)
+        let state = frame_data(obj)
+        let data = state.read()
+        data.attributed = -1.0
+        state.write(data)
+        .Some(obj)
+    }
+}
+
+@c_fn("pu_frame_sample")
+pub fn frame_sample(this: Object, cmd: Selector) -> Sample {
+    provide { Runtime, std.Unsafe } { record_data<Sample>(this).read() }
+}
+
+@c_fn("pu_frame_visible")
+pub fn frame_visible(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { frame_data(this).read().visible }
+}
+
+@c_fn("pu_frame_agents")
+pub fn frame_agents(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { frame_data(this).read().agents }
+}
+
+@c_fn("pu_frame_total")
+pub fn frame_total(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { frame_data(this).read().total }
+}
+
+@c_fn("pu_attributed_cpu")
+pub fn attributed_cpu(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { frame_data(this).read().attributed }
+}
+
+@c_fn("pu_frame_monitoring")
+pub fn frame_monitoring(this: Object, cmd: Selector) -> bool {
+    provide { Runtime, std.Unsafe } { frame_data(this).read().monitoring }
+}
+
+@c_fn("pu_set_frame_item")
+pub fn set_frame_item(this: Object, cmd: Selector, value: Option<Object>) {
+    provide { Runtime, AppKit } {
+        let key = if cmd.raw == AppKit.selector(c"setSockets:").raw { c"sockets" }
+                  else if cmd.raw == AppKit.selector(c"setTraffic:").raw { c"traffic" }
+                  else if cmd.raw == AppKit.selector(c"setCoreData:").raw { c"coreData" }
+                  else if cmd.raw == AppKit.selector(c"setGraphics:").raw { c"graphics" }
+                  else { c"docker" }
+        keep(this, key, value)
+    }
+}
+
+@c_fn("pu_assign_records")
+pub fn assign_records(this: Object, cmd: Selector, records: Object, roots: Object) {
+    provide { Runtime, AppKit, History, NS, std.Unsafe } {
+        let state = frame_data(this)
+        let data = state.read()
+        let copy = History.copy(records)
+        data.records = copy
+        data.visible = NS.count(copy)
+        data.roots = roots
+        data.agents = NS.count(roots)
+        keep(this, c"records", .Some(copy))
+        Runtime.release(copy)
+        keep(this, c"puAgents", .Some(roots))
+        state.write(data)
+    }
+}
+
+priv fn cpu_for(frame: Object, index: u64) -> CPU needs { Runtime, AppKit, NS, Frame, std.Unsafe } {
+    let missing = CPU { busy: -1.0, user: -1.0, system: -1.0 }
+    let data = get(frame, c"coreData") ?? return missing
+    if index >= NS.length(data) / std.mem.size_of<CPU>() { return missing }
+    Frame.loads(data).read_at(index)
+}
+
+@c_fn("pu_frame_cores")
+pub fn frame_cores(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, AppKit, NS } {
+        let data = get(this, c"coreData") ?? return 0
+        let n = NS.length(data) / std.mem.size_of<CPU>()
+        if n > 0 { n - 1 } else { 0 }
+    }
+}
+
+@c_fn("pu_total_load")
+pub fn total_load(this: Object, cmd: Selector) -> CPU {
+    provide { Runtime, AppKit, NS, Frame, std.Unsafe } { cpu_for(this, 0) }
+}
+
+@c_fn("pu_load_for")
+pub fn load_for(this: Object, cmd: Selector, index: u64) -> CPU {
+    provide { Runtime, AppKit, NS, Frame, std.Unsafe } {
+        if index == std.u64.MAX { return CPU { busy: -1.0, user: -1.0, system: -1.0 } }
+        cpu_for(this, index + 1)
+    }
+}
+
+priv fn observation(records: Object, index: u64) -> Observation needs { Runtime, NS, std.Unsafe } {
+    record_data<Observation>(NS.at(records, index)).read()
+}
+
+priv fn root_agent(roots: Object, row: Process) -> Option<Object> needs { NS } {
+    if row.agent == 0 { .None } else { NS.get(roots, number(row.agent.to_u64())) }
+}
+
+@c_fn("pu_process_at")
+pub fn process_at(this: Object, cmd: Selector, index: u64) -> Option<Object> {
+    provide { Runtime, NS, Frame, std.Unsafe } {
+        let data = frame_data(this).read()
+        if index >= data.visible { return .None }
+        let item = observation(data.records, index)
+        let agent = root_agent(data.roots, item.row)
+        let obj = Frame.process(Runtime.alloc(Runtime.named(c"PUProcess")), item.row, item.identity, agent)
+        .Some(Runtime.autorelease(obj))
+    }
+}
+
+priv fn with_parent_at(frame: Object, index: u64) -> Option<Object> needs { Frame, Rows } {
+    let item = Frame.at(frame, index) ?? return .None
+    let parent = Rows.usage(item).parent_index
+    if parent != std.u32.MAX { Frame.set_parent(item, Frame.at(frame, parent.to_u64())) }
+    .Some(item)
+}
+
+@c_fn("pu_with_parent")
+pub fn with_parent(this: Object, cmd: Selector, index: u64) -> Option<Object> {
+    provide { Frame, Rows } { with_parent_at(this, index) }
+}
+
+@c_fn("pu_port_process")
+pub fn port_process(this: Object, cmd: Selector, port: Object) -> Option<Object> {
+    provide { Frame, Rows } { with_parent_at(this, Frame.owner(port).to_u64()) }
+}
+
+// The sorted array is a snapshot. A reused PID has no match in it unless
+// the kernel start time also matches the original observation.
+priv fn index_of(data: FrameData, identity: Process) -> u64 needs { Runtime, NS, std.Unsafe } {
+    let lo: u64 = 0
+    let hi = data.visible
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let row = observation(data.records, mid).row
+        if row.pid == identity.pid { return if row.start == identity.start { mid } else { data.visible } }
+        if row.pid < identity.pid { lo = mid + 1 } else { hi = mid }
+    }
+    data.visible
+}
+
+@c_fn("pu_usage_for")
+pub fn usage_for(this: Object, cmd: Selector, move identity: Process) -> Process {
+    provide { Runtime, NS, std.Unsafe } {
+        let data = frame_data(this).read()
+        let i = index_of(data, identity)
+        if i < data.visible { return observation(data.records, i).row }
+        Process { pid: 0, parent: 0, start: 0, ticks: 0, memory: 0, cpu: 0.0, agent: 0, parent_index: 0 }
+    }
+}
+
+@c_fn("pu_process_for")
+pub fn process_for(this: Object, cmd: Selector, move identity: Process) -> Option<Object> {
+    provide { Runtime, Frame, NS, Rows, std.Unsafe } {
+        with_parent_at(this, index_of(frame_data(this).read(), identity))
+    }
+}
+
+@c_fn("pu_children_of")
+pub fn children_of(this: Object, cmd: Selector, move identity: Process) -> Object {
+    provide { Runtime, Frame, NS, std.Unsafe } {
+        let data = frame_data(this).read()
+        let parent = index_of(data, identity)
+        let children = array()
+        if parent >= data.visible { return children }
+        for i in 0..data.visible {
+            if observation(data.records, i).row.parent_index.to_u64() == parent && Frame.at(this, i) is .Some(child) {
+                NS.add(children, child)
+            }
+        }
+        children
+    }
+}
+
+@c_fn("pu_ports_for")
+pub fn ports_for(this: Object, cmd: Selector, move identity: Process) -> Object {
+    provide { Runtime, NS, Rows, Frame, std.Unsafe } {
+        let result = array()
+        let sample = Rows.sockets(this) ?? return result
+        let data = frame_data(this).read()
+        let i = index_of(data, identity)
+        if i >= data.visible { return result }
+        let ports = Rows.ports(sample)
+        for j in 0..NS.count(ports) {
+            let port = NS.at(ports, j)
+            if Frame.owner(port).to_u64() == i { NS.add(result, port) }
+        }
+        result
+    }
+}
+
+@c_fn("pu_checked_ports")
+pub fn checked_ports(this: Object, cmd: Selector, move identity: Process) -> bool {
+    provide { Runtime, NS, Rows, Frame, std.Unsafe } {
+        let sample = Rows.sockets(this) ?? return false
+        let data = frame_data(this).read()
+        let i = index_of(data, identity)
+        i < data.visible && Frame.checked(sample, i)
+    }
+}
+
+@c_fn("pu_process_data")
+pub fn process_data(this: Object, cmd: Selector) -> Object {
+    provide { Runtime, NS, Frame, std.Unsafe } {
+        let data = frame_data(this).read()
+        let buffer = NS.buffer(NS.buffers(), data.visible * std.mem.size_of<Process>())
+        if data.visible == 0 { return buffer }
+        let rows = Frame.rows(buffer)
+        // The frame retains the array and therefore each borrowed pointer.
+        // Fetch in batches instead of sending a message for every row.
+        let offset = Runtime.size(Runtime.object())
+        let refs: [u64; 256] = [0; 256]
+        let start: u64 = 0
+        while start < data.visible {
+            let length = std.num.min(refs.len(), data.visible - start)
+            Frame.borrow(data.records, mut refs, IndexRange { start, length })
+            for i in 0..length {
+                let item = std.ffi.Ptr.from_raw<Observation>(refs[i] + offset)
+                rows.write_at(start + i, item.read().row)
+            }
+            start += length
+        }
+        buffer
+    }
+}
+
+@c_fn("pu_matches_filter")
+pub fn matches_filter(this: Object, cmd: Selector, filter: Option<Object>, agents_only: bool) -> Option<Object> {
+    provide { Runtime, AppKit, NS, Frame, Rows, std.Unsafe } {
+        let query = filter ?? return .None
+        if NS.length(query) == 0 { return .None }
+        let data = frame_data(this).read()
+        if data.visible == 0 { return .None }
+        let mask = NS.buffer(NS.buffers(), data.visible)
+        let flags = Frame.mask(mask)
+        for i in 0..data.visible {
+            let item = observation(data.records, i)
+            let row = item.row
+            if agents_only && row.agent == 0 { continue }
+            let agent = root_agent(data.roots, row)
+            let name = display_name(row, .Some(item.identity), agent)
+            if label_matches(name, agent, row.pid, query) { flags.write_at(i, 1) }
+        }
+        .Some(mask)
+    }
+}

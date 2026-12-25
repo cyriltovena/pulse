@@ -1,0 +1,204 @@
+namespace pulse
+
+priv const NOT_FOUND: u64 = 0x7fff_ffff_ffff_ffff
+
+@repr(C) @derive(Copy)
+priv struct CorePanel {
+    timeline: Object
+    labels: Object
+    tiles: Object
+    selected: u64
+    efficient: u64
+    performance: u64
+}
+
+priv extern service Cores {
+    @objc("processorCount") fn processors(info: Object) -> u64
+    @objc("setAccessibilityElement:") fn element(view: Object, active: bool)
+    @objc("setAccessibilityRole:") fn role(view: Object, role: Object)
+    @c_symbol("NSAccessibilityGroupRole") fn group_role() -> std.ffi.Ptr<Object>
+    @objc("scrollPoint:") fn scroll(view: Object, move point: Point)
+    @objc("selected") fn selected(button: Object) -> bool
+    @objc("frameAt:") fn frame(history: Object, index: u64) -> Option<Object>
+    @objc("cpuTotal") fn total(frame: Object) -> CPU
+    @objc("coreAt:") fn core(frame: Object, index: u64) -> CPU
+    @objc("setFrameSize:") fn resize(view: Object, move size: Size)
+    @c_symbol("pu_init_cores") fn init_cores() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
+    @c_symbol("pu_selected_core") fn selected_core() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_select_core") fn select_core() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_refresh_cores") fn refresh_cores() -> std.ffi.CFn<fn(Object, Selector) -> ()>
+    @c_symbol("pu_paint_cores") fn paint_cores() -> std.ffi.CFn<fn(Object, Selector, move Rect) -> ()>
+}
+
+priv fn register_cores() needs { Runtime, AppKit, Cores } {
+    let cls = Runtime.subclass(Runtime.view(), c"PUCoreView", 0)
+    add_storage<CorePanel>(cls, c"_puCores")
+    method(cls, c"isFlipped", Runtime.yes().raw(), c"B@:")
+    method(cls, c"initWithTimeline:", Cores.init_cores().raw(), c"@@:@")
+    method(cls, c"selectedCore", Cores.selected_core().raw(), c"Q@:")
+    method(cls, c"selectCore:", Cores.select_core().raw(), c"v@:@")
+    method(cls, c"refresh", Cores.refresh_cores().raw(), c"v@:")
+    method(cls, c"drawRect:", Cores.paint_cores().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Runtime.register(cls)
+}
+
+priv fn core_panel(this: Object) -> std.ffi.MutPtr<CorePanel> needs { Runtime, std.Unsafe } {
+    storage<CorePanel>(this, c"_puCores")
+}
+
+priv fn processor_count() -> u64 needs { Cores, Chart } {
+    Cores.processors(Chart.info(Chart.info_class()))
+}
+
+priv fn accessibility_group(view: Object, label: Object) needs { Cores, Control, std.Unsafe } {
+    Cores.element(view, true)
+    Cores.role(view, Cores.group_role().read())
+    Control.label(view, label)
+}
+
+priv fn intersects(a: Rect, b: Rect) -> bool {
+    a.width > 0.0 && b.width > 0.0 && a.height > 0.0 && b.height > 0.0 &&
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+@c_fn("pu_init_cores")
+pub fn init_cores(this: Object, cmd: Selector, timeline: Object) -> Option<Object> {
+    provide { Runtime, AppKit, Buttons, Control, NS, Cores, Chart, Registry, Collections, std.Unsafe } {
+        let count = processor_count()
+        let box = rect(0.0, 0.0, 430.0, 92.0 + ((count + 1) / 2).to_f64() * 42.0)
+        let view = Buttons.init(this, Runtime.named(c"PUCoreView"), box) ?? return .None
+        let clusters = cluster_types()
+        let labels = array()
+        let tiles = array()
+        let efficient: u64 = 0
+        let performance: u64 = 0
+        for i in 0..count {
+            let kind = NS.get(clusters, number(i)) ?? text(c"#")
+            if AppKit.equal(kind, text(c"E")) { efficient += 1 }
+            if AppKit.equal(kind, text(c"P")) { performance += 1 }
+            let label = join([kind, decimal(i)])
+            NS.add(labels, label)
+            let tile = rect(3.0 + 216.0 * (i % 2).to_f64(), 90.0 + 42.0 * (i / 2).to_f64(), 208.0, 36.0)
+            let b = add_button(view, Runtime.named(c"PUButton"), tile, join([text(c"Core "), label]), c"selectCore:")
+            Control.tag(b, i.to_i64())
+            NS.add(tiles, b)
+        }
+        keep(view, c"timeline", .Some(timeline))
+        keep(view, c"puCoreLabels", .Some(labels))
+        keep(view, c"puCoreTiles", .Some(tiles))
+        core_panel(view).write(CorePanel { timeline, labels, tiles, selected: NOT_FOUND, efficient, performance })
+        accessibility_group(view, text(c"CPU detail"))
+        .Some(view)
+    }
+}
+
+@c_fn("pu_selected_core")
+pub fn selected_core(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { core_panel(this).read().selected }
+}
+
+@c_fn("pu_select_core")
+pub fn select_core(this: Object, cmd: Selector, sender: Object) {
+    provide { Runtime, AppKit, Cores, Control, Time, NS, Collections, Format, std.Unsafe } {
+        let state = core_panel(this)
+        let panel = state.read()
+        panel.selected = if Cores.selected(sender) { NOT_FOUND } else { Control.read_tag(sender).to_u64() }
+        state.write(panel)
+        update_cores(this, panel)
+        Cores.scroll(this, pt(0.0, 0.0))
+    }
+}
+
+priv fn breakdown(frame: Option<Object>, index: u64) -> CPU needs { Cores } {
+    let current = frame ?? return CPU { busy: -1.0, user: -1.0, system: -1.0 }
+    if index == NOT_FOUND { Cores.total(current) } else { Cores.core(current, index) }
+}
+
+priv fn idle(cpu: CPU) -> f64 { if cpu.busy < 0.0 { -1.0 } else { 100.0 - cpu.busy } }
+
+priv fn core_title(panel: CorePanel) -> Object needs { NS, AppKit, Collections } {
+    if panel.selected == NOT_FOUND { text(c"All cores") }
+    else { join([text(c"Core "), NS.at(panel.labels, panel.selected)]) }
+}
+
+priv fn update_cores(this: Object, panel: CorePanel) needs { Time, Cores, NS, Control, Collections, AppKit, Format } {
+    let frame = Time.frame(panel.timeline)
+    let cpu = breakdown(frame, panel.selected)
+    let summary = join([core_title(panel), text(c" · User "), share(cpu.user), text(c", system "),
+                        share(cpu.system), text(c", idle "), share(idle(cpu))])
+    for i in 0..NS.count(panel.tiles) {
+        let tile = NS.at(panel.tiles, i)
+        Control.select(tile, panel.selected == i)
+        Control.value(tile, .Some(share(breakdown(frame, i).busy)))
+    }
+    Control.value(this, .Some(summary))
+    Control.invalidate(this, true)
+}
+
+@c_fn("pu_refresh_cores")
+pub fn refresh_cores(this: Object, cmd: Selector) {
+    provide { Runtime, AppKit, Cores, Control, Time, NS, Collections, Format, std.Unsafe } {
+        update_cores(this, core_panel(this).read())
+    }
+}
+
+priv fn draw_core(panel: CorePanel, frame: Option<Object>, index: u64, box: Rect)
+        needs { Runtime, AppKit, Control, Cores, Time, NS, Paint, Path, Layer, CGContext, Format, Collections, std.Unsafe } {
+    let label = NS.at(panel.labels, index)
+    let ink = accent(if NS.prefix(label, text(c"E")) { GPU_KEY } else { CPU_KEY })
+    let level = breakdown(frame, index).busy
+    rounded(box, 9.0, if panel.selected == index { Paint.alpha(ink, 0.14) } else { Paint.alpha(white(), 0.048) })
+    draw_text(label, rect(box.x + 9.0, box.y, 37.0, box.height), digits(12.0, Paint.semibold().read()), ink, LEFT)
+    draw_text(reading(CPU_KEY, level), rect(box.x + box.width - 57.0, box.y, 48.0, box.height),
+              digits(13.0, Paint.semibold().read()), white(), RIGHT)
+    let graph = rect(box.x + 41.0, box.y + 7.0, box.width - 97.0, box.height - 14.0)
+    let history = Time.history(panel.timeline)
+    mini_trace(panel.timeline, graph, ink, 100.0, { i => breakdown(Cores.frame(history, i), index).busy })
+}
+
+priv fn draw_breakdown(cpu: CPU) needs { Runtime, AppKit, Control, NS, Paint, Path, Format, Collections, std.Unsafe } {
+    let names = [text(c"User"), text(c"System"), text(c"Idle")]
+    let colors = [accent(CPU_KEY), color(0xffae6c), color(0x9d9ba9)]
+    let values = [cpu.user, cpu.system, idle(cpu)]
+    let left = 3.0
+    let bar = rect(left, 66.0, 424.0, 8.0)
+    rounded(bar, 4.0, Paint.alpha(white(), 0.09))
+    for j in 0..3 {
+        let x = 4.0 + j.to_f64() * 146.0
+        rounded(rect(x, 43.0, 8.0, 8.0), 4.0, colors[j])
+        draw_text(join([names[j], text(c"  "), share(values[j])]), rect(x + 14.0, 33.0, 127.0, 28.0),
+                  digits(12.5, Paint.medium().read()), color(0xf3eef4), LEFT)
+        if values[j] <= 0.0 { continue }
+        let width = values[j] * bar.width / 100.0
+        Path.save(Path.contexts())
+        Path.clip_rect(rect(left, bar.y, width, bar.height))
+        rounded(bar, 4.0, colors[j])
+        Path.restore(Path.contexts())
+        left += width
+    }
+}
+
+@c_fn("pu_paint_cores")
+pub fn paint_cores(this: Object, cmd: Selector, move dirty: Rect) {
+    provide { Runtime, AppKit, Control, NS, Time, Format, Cores, Paint, Path, Layer, CGContext, Collections, std.Unsafe } {
+        let panel = core_panel(this).read()
+        let frame = Time.frame(panel.timeline)
+        draw_text(core_title(panel), rect(3.0, 0.0, 90.0, 32.0), font(15.0, Paint.semibold().read()), white(), LEFT)
+        let stamp = if frame is .Some(current) { clock(Time.sample(current).wall) } else { text(c"—") }
+        draw_text(stamp, rect(94.0, 1.0, 76.0, 31.0), digits(12.0, Paint.medium().read()),
+                  color(if Time.inspecting(panel.timeline) { 0xff97a3 } else { 0xc3c3cf }), LEFT)
+        if panel.efficient > 0 {
+            draw_text(join([decimal(panel.efficient), text(c" Efficiency")]), rect(178.0, 0.0, 120.0, 32.0),
+                      font(12.0, Paint.medium().read()), accent(GPU_KEY), RIGHT)
+        }
+        if panel.performance > 0 {
+            draw_text(join([decimal(panel.performance), text(c" Performance")]), rect(301.0, 0.0, 126.0, 32.0),
+                      font(12.0, Paint.medium().read()), color(0xff8090), RIGHT)
+        }
+        draw_breakdown(breakdown(frame, panel.selected))
+        for i in 0..NS.count(panel.tiles) {
+            let box = Layer.frame(NS.at(panel.tiles, i))
+            if intersects(box, dirty) { draw_core(panel, frame, i, box) }
+        }
+    }
+}

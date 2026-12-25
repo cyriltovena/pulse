@@ -1,0 +1,34 @@
+namespace pulse
+
+priv extern service Search {
+    @objc_class("NSSearchField") fn field() -> Object
+    @c_symbol("pu_search_bounds") fn bounds() -> std.ffi.CFn<fn(Object, Selector) -> Rect>
+}
+
+priv fn register_search() needs { Runtime, AppKit, Search } {
+    let cls = Runtime.subclass(Search.field(), c"PUFilterField", 0)
+    let bounds = Search.bounds().raw()
+    let encoding = c"{CGRect={CGPoint=dd}{CGSize=dd}}@:"
+    method(cls, c"searchButtonBounds", bounds, encoding)
+    method(cls, c"cancelButtonBounds", bounds, encoding)
+    method(cls, c"searchTextBounds", bounds, encoding)
+    Runtime.register(cls)
+}
+
+// The placeholder and field editor use the same inset. Leave room for
+// both icons, including when AppKit shows the cancel button during edits.
+@c_fn("pu_search_bounds")
+pub fn search_bounds(this: Object, cmd: Selector) -> Rect {
+    provide { Menu, AppKit } {
+        let box = Menu.bounds(this)
+        let y = box.y + box.height / 2.0
+        let cancel = box.x + box.width - 20.0
+        if cmd.raw == AppKit.selector(c"searchButtonBounds").raw {
+            rect(6.0, y - 7.0, 14.0, 14.0)
+        } else if cmd.raw == AppKit.selector(c"cancelButtonBounds").raw {
+            rect(cancel, y - 7.0, 14.0, 14.0)
+        } else {
+            rect(24.0, y - 8.0, cancel - 26.0, 16.0)
+        }
+    }
+}

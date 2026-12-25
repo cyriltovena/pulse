@@ -1,0 +1,86 @@
+namespace pulse
+
+// A display order belongs to one frame. It keeps only the ranked indices
+// and depths. Create full process objects only for the rows AppKit requests.
+@repr(C) @derive(Copy)
+priv struct ProcessList {
+    frame: Object
+    rows: std.ffi.Ptr<ProcessRow>
+    count: u64
+    maximum: f64
+}
+
+priv extern service RankingView {
+    @objc("processData") fn data(frame: Object) -> Object
+    @objc("matchesForFilter:agentsOnly:") fn matches(frame: Object, filter: Option<Object>, agents_only: bool) -> Option<Object>
+    @objc("withParentAt:") fn parent(frame: Object, index: u64) -> Option<Object>
+    @objc("bytes") fn processes(data: Object) -> std.ffi.Ptr<Process>
+    @objc("mutableBytes") fn rows(data: Object) -> std.ffi.MutPtr<ProcessRow>
+    fn order(rows: std.ffi.Ptr<Process>, n: u64, order: Order, matches: Option<std.ffi.Ptr<u8>>, m: u64,
+             dest: std.ffi.MutPtr<ProcessRow>, capacity: u64) -> Ranking = "pulse_rank"
+    @c_symbol("pu_init_list") fn init_list() -> std.ffi.CFn<fn(Object, Selector, Option<Object>, move Order, Option<Object>) -> Option<Object>>
+    @c_symbol("pu_result_count") fn result_count() -> std.ffi.CFn<fn(Object, Selector) -> u64>
+    @c_symbol("pu_result_maximum") fn result_maximum() -> std.ffi.CFn<fn(Object, Selector) -> f64>
+    @c_symbol("pu_process_for_row") fn process_for_row() -> std.ffi.CFn<fn(Object, Selector, u64) -> Option<Object>>
+    @c_symbol("pu_depth_for_row") fn depth_for_row() -> std.ffi.CFn<fn(Object, Selector, u64) -> u64>
+}
+
+priv fn register_ranking() needs { Runtime, AppKit, RankingView } {
+    let cls = Runtime.subclass(Runtime.object(), c"PUProcessList", 0)
+    add_storage<ProcessList>(cls, c"_puList")
+    method(cls, c"initWithFrame:order:filter:", RankingView.init_list().raw(), c"@@:@{pulse_Order=qBB}@")
+    method(cls, c"count", RankingView.result_count().raw(), c"Q@:")
+    method(cls, c"maximum", RankingView.result_maximum().raw(), c"d@:")
+    method(cls, c"processAtRow:", RankingView.process_for_row().raw(), c"@@:Q")
+    method(cls, c"depthAtRow:", RankingView.depth_for_row().raw(), c"Q@:Q")
+    register_record(cls, c"_puList")
+}
+
+@c_fn("pu_init_list")
+pub fn init_list(this: Object, cmd: Selector, frame: Option<Object>, move order: Order, filter: Option<Object>) -> Option<Object> {
+    provide { Runtime, AppKit, NS, Registry, RankingView, std.Unsafe } {
+        let obj = Runtime.init(this, Runtime.named(c"PUProcessList")) ?? return .None
+        let sample = frame ?? return .Some(obj)
+        let data = RankingView.data(sample)
+        let n = NS.length(data) / std.mem.size_of<Process>()
+        if n == 0 { return .Some(obj) }
+        let mask = RankingView.matches(sample, filter, order.scope == AGENTS)
+        let bytes: Option<std.ffi.Ptr<u8>> = if mask is .Some(m) { .Some(Registry.bytes(m)) } else { .None }
+        let length = if mask is .Some(m) { NS.length(m) } else { 0 }
+        let rows = NS.buffer(NS.buffers(), n * std.mem.size_of<ProcessRow>())
+        let out = RankingView.rows(rows)
+        let result = RankingView.order(RankingView.processes(data), n, order, bytes, length, out, n)
+        keep(obj, c"frame", .Some(sample))
+        keep(obj, c"rows", .Some(rows))
+        record_data<ProcessList>(obj).write(ProcessList { frame: sample, rows: std.ffi.Ptr.as_const(out),
+                                                       count: result.count, maximum: result.maximum })
+        .Some(obj)
+    }
+}
+
+@c_fn("pu_result_count")
+pub fn result_count(this: Object, cmd: Selector) -> u64 {
+    provide { Runtime, std.Unsafe } { record_data<ProcessList>(this).read().count }
+}
+
+@c_fn("pu_result_maximum")
+pub fn result_maximum(this: Object, cmd: Selector) -> f64 {
+    provide { Runtime, std.Unsafe } { record_data<ProcessList>(this).read().maximum }
+}
+
+@c_fn("pu_process_for_row")
+pub fn process_for_row(this: Object, cmd: Selector, row: u64) -> Option<Object> {
+    provide { Runtime, RankingView, std.Unsafe } {
+        let list = record_data<ProcessList>(this).read()
+        if row >= list.count { return .None }
+        RankingView.parent(list.frame, list.rows.read_at(row).index.to_u64())
+    }
+}
+
+@c_fn("pu_depth_for_row")
+pub fn depth_for_row(this: Object, cmd: Selector, row: u64) -> u64 {
+    provide { Runtime, std.Unsafe } {
+        let list = record_data<ProcessList>(this).read()
+        if row < list.count { list.rows.read_at(row).depth.to_u64() } else { 0 }
+    }
+}

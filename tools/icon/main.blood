@@ -1,0 +1,218 @@
+namespace icon
+
+// This tool runs once during the build. The app needs only the finished images.
+@repr(transparent) @derive(Copy)
+priv struct Object { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+priv struct Selector { priv raw: u64 }
+
+@repr(C) @derive(Copy)
+priv struct Rect { x: f64, y: f64, width: f64, height: f64 }
+
+@repr(C) @derive(Copy)
+priv struct Size { width: u64, height: u64, depth: u64 }
+
+@repr(C) @derive(Copy)
+priv struct Region { origin: Size, size: Size }
+
+priv extern service Image {
+    fn push() -> u64 = "objc_autoreleasePoolPush"
+    fn pop(pool: u64) = "objc_autoreleasePoolPop"
+    fn release(object: Object) = "objc_release"
+    fn autorelease(object: Object) -> Object = "objc_autorelease"
+    @objc("alloc") fn alloc(cls: Object) -> Object
+    @objc("new") fn new(cls: Object) -> Object
+    @objc_class("NSString") fn strings() -> Object
+    @objc("stringWithUTF8String:") fn text(cls: Object, s: std.ffi.CStr) -> Object
+    @objc("stringWithContentsOfFile:encoding:error:") fn read(cls: Object, file: Object, encoding: u64, mut error: u64) -> Option<Object>
+    @objc("stringByAppendingString:") fn append(string: Object, other: Object) -> Object
+    fn selector(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    fn path(cls: Object, sel: Selector, format: Object, ...points: i32, height: i32, suffix: Object) -> Object = "objc_msgSend"
+    fn log(pattern: Object, ...error: Option<Object>) = "NSLog"
+    @c_symbol("NSDeviceRGBColorSpace") fn rgb() -> std.ffi.Ptr<Object>
+    @objc_class("NSBitmapImageRep") fn bitmaps() -> Object
+    @objc("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:")
+    fn bitmap(obj: Object, planes: u64, width: u64, height: u64, bits: i64, samples: i64, alpha: bool,
+              planar: bool, space: Object, stride: i64, pixel: i64) -> Option<Object>
+    @objc("bitmapData") fn bytes(bitmap: Object) -> std.ffi.MutPtr<u8>
+    @objc("bytesPerRow") fn stride(bitmap: Object) -> u64
+    @objc("CGImage") fn cg(bitmap: Object) -> Object
+    @objc_class("NSDictionary") fn dictionaries() -> Object
+    @objc("dictionary") fn empty(cls: Object) -> Object
+    @objc("representationUsingType:properties:") fn data(bitmap: Object, kind: u64, options: Object) -> Option<Object>
+    @objc("writeToFile:atomically:") fn write(data: Object, path: Object, atomically: bool) -> bool
+}
+
+priv extern service Metal {
+    fn device() -> Option<Object> = "MTLCreateSystemDefaultDevice"
+    @objc("newLibraryWithSource:options:error:") fn library(device: Object, source: Object, options: Option<Object>, mut error: u64) -> Option<Object>
+    @objc("newFunctionWithName:") fn shader(lib: Object, name: Object) -> Option<Object>
+    @objc("newComputePipelineStateWithFunction:error:") fn pipeline(device: Object, shader: Object, mut error: u64) -> Option<Object>
+    @objc("device") fn owner(pipeline: Object) -> Object
+    @objc_class("MTLTextureDescriptor") fn textures() -> Object
+    @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:")
+    fn descriptor(cls: Object, format: u64, width: u64, height: u64, mipmapped: bool) -> Object
+    @objc("setStorageMode:") fn storage(desc: Object, mode: u64)
+    @objc("setUsage:") fn usage(desc: Object, usage: u64)
+    @objc("newTextureWithDescriptor:") fn texture(device: Object, desc: Object) -> Option<Object>
+    @objc("newCommandQueue") fn queue(device: Object) -> Option<Object>
+    @objc("commandBuffer") fn buffer(queue: Object) -> Option<Object>
+    @objc("computeCommandEncoder") fn encoder(buffer: Object) -> Option<Object>
+    @objc("setComputePipelineState:") fn state(encoder: Object, pipeline: Object)
+    @objc("setTexture:atIndex:") fn output(encoder: Object, texture: Object, index: u64)
+    @objc("dispatchThreads:threadsPerThreadgroup:") fn dispatch(encoder: Object, move grid: Size, move group: Size)
+    @objc("endEncoding") fn end(encoder: Object)
+    @objc("commit") fn commit(buffer: Object)
+    @objc("waitUntilCompleted") fn wait(buffer: Object)
+    @objc("status") fn status(buffer: Object) -> u64
+    @objc("error") fn error(buffer: Object) -> Option<Object>
+    @objc("getBytes:bytesPerRow:fromRegion:mipmapLevel:")
+    fn copy(texture: Object, bytes: std.ffi.MutPtr<u8>, stride: u64, move area: Region, level: u64)
+}
+
+priv extern service Draw {
+    @objc_class("NSGraphicsContext") fn contexts() -> Object
+    @objc("saveGraphicsState") fn save(cls: Object)
+    @objc("restoreGraphicsState") fn restore(cls: Object)
+    @objc("graphicsContextWithBitmapImageRep:") fn bitmap(cls: Object, bitmap: Object) -> Object
+    @objc("setCurrentContext:") fn use(cls: Object, graphics: Object)
+    @objc("CGContext") fn context(graphics: Object) -> Object
+    fn scale(ctx: Object, x: f64, y: f64) = "CGContextScaleCTM"
+    fn quality(ctx: Object, quality: i32) = "CGContextSetInterpolationQuality"
+    fn image(ctx: Object, move rect: Rect, image: Object) = "CGContextDrawImage"
+    @objc_class("NSBezierPath") fn paths() -> Object
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(cls: Object, move rect: Rect, x: f64, y: f64) -> Object
+    @objc("setLineWidth:") fn width(path: Object, width: f64)
+    @objc("stroke") fn stroke(path: Object)
+    @objc_class("NSColor") fn colors() -> Object
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn color(cls: Object, r: f64, g: f64, b: f64, a: f64) -> Object
+    @objc("setStroke") fn ink(color: Object)
+    @objc_class("NSGradient") fn gradients() -> Object
+    @objc("initWithStartingColor:endingColor:") fn gradient(obj: Object, from: Object, to: Object) -> Object
+    @objc("drawInBezierPath:angle:") fn fill(gradient: Object, path: Object, angle: f64)
+    @objc_class("NSShadow") fn shadows() -> Object
+    @objc("setShadowBlurRadius:") fn radius(shadow: Object, radius: f64)
+    @objc("setShadowColor:") fn tint(shadow: Object, color: Object)
+    @objc("set") fn apply(shadow: Object)
+}
+
+priv fn text(s: std.ffi.CStr) -> Object needs { Image } { Image.text(Image.strings(), s) }
+
+priv fn bitmap(width: u64, height: u64) -> Option<Object> needs { Image, std.Unsafe } {
+    let image = Image.bitmap(Image.alloc(Image.bitmaps()), 0, width, height, 8, 4, true, false,
+                             Image.rgb().read(), 0, 0) ?? return .None
+    .Some(Image.autorelease(image))
+}
+
+priv fn render(pipeline: Object, width: u64, height: u64) -> Option<Object> needs { Image, Metal, std.Unsafe } {
+    let device = Metal.owner(pipeline)
+    let desc = Metal.descriptor(Metal.textures(), 70, width, height, false) // RGBA8Unorm
+    Metal.storage(desc, 0) // Shared
+    Metal.usage(desc, 2)   // ShaderWrite
+    let texture = Metal.texture(device, desc) ?? return .None
+    defer Image.release(texture)
+    let queue = Metal.queue(device) ?? return .None
+    defer Image.release(queue)
+    let buffer = Metal.buffer(queue) ?? return .None
+    let encoder = Metal.encoder(buffer) ?? return .None
+    let grid = Size { width, height, depth: 1 }
+    Metal.state(encoder, pipeline)
+    Metal.output(encoder, texture, 0)
+    Metal.dispatch(encoder, grid, Size { width: 8, height: 8, depth: 1 })
+    Metal.end(encoder)
+    Metal.commit(buffer)
+    Metal.wait(buffer)
+    if Metal.status(buffer) != 4 {
+        Image.log(text(c"Cannot render the material: %@"), Metal.error(buffer))
+        return .None
+    }
+    let pixels = bitmap(width, height) ?? return .None
+    let area = Region { origin: Size { width: 0, height: 0, depth: 0 }, size: grid }
+    Metal.copy(texture, Image.bytes(pixels), Image.stride(pixels), area, 0)
+    .Some(pixels)
+}
+
+priv fn save(image: Object, path: Object) -> bool needs { Image } {
+    let png = Image.data(image, 4, Image.empty(Image.dictionaries())) ?? return false
+    Image.write(png, path, true)
+}
+
+priv fn tile(image: Object, heart: Object, side: f64) needs { Image, Draw } {
+    let cls = Draw.contexts()
+    Draw.save(cls)
+    defer Draw.restore(cls)
+    let graphics = Draw.bitmap(cls, image)
+    Draw.use(cls, graphics)
+    let ctx = Draw.context(graphics)
+    Draw.scale(ctx, side / 1024.0, side / 1024.0)
+    let box = Rect { x: 100.0, y: 100.0, width: 824.0, height: 824.0 }
+    let path = Draw.rounded(Draw.paths(), box, 186.0, 186.0)
+    let top = Draw.color(Draw.colors(), 0.23, 0.12, 0.16, 1.0)
+    let base = Draw.color(Draw.colors(), 0.04, 0.04, 0.08, 1.0)
+    let gradient = Draw.gradient(Image.alloc(Draw.gradients()), base, top)
+    defer Image.release(gradient)
+    Draw.fill(gradient, path, 80.0)
+    Draw.width(path, 8.0)
+    Draw.ink(Draw.color(Draw.colors(), 0.32, 0.22, 0.26, 1.0))
+    Draw.stroke(path)
+    let shadow = Image.new(Draw.shadows())
+    defer Image.release(shadow)
+    Draw.radius(shadow, side * 0.06)
+    Draw.tint(shadow, Draw.color(Draw.colors(), 1.0, 0.08, 0.18, 0.55))
+    Draw.apply(shadow)
+    Draw.quality(ctx, 3) // kCGInterpolationHigh
+    Draw.image(ctx, Rect { x: 177.0, y: 154.0, width: 670.0, height: 670.0 }, Image.cg(heart))
+}
+
+priv fn icons(heart: Object) -> bool needs { Image, Draw, std.Unsafe } {
+    let format = text(c"build/Pulse.iconset/icon_%dx%d%@.png")
+    let sizes: [i32; 5] = [16, 32, 128, 256, 512]
+    for points in sizes {
+        for scale in 1..3 {
+            let side = points.to_u64() * scale
+            let image = bitmap(side, side) ?? return false
+            tile(image, heart, side.to_f64())
+            let suffix = if scale == 2 { text(c"@2x") } else { text(c"") }
+            let path = Image.path(Image.strings(), Image.selector(c"stringWithFormat:"), format, points, points, suffix)
+            if !save(image, path) { return false }
+        }
+    }
+    true
+}
+
+priv fn compile(device: Object, lib: Object, name: std.ffi.CStr, mut error: u64) -> Option<Object> needs { Image, Metal } {
+    let shader = Metal.shader(lib, text(name)) ?? return .None
+    defer Image.release(shader)
+    Metal.pipeline(device, shader, mut error)
+}
+
+priv fn generate(mut error: u64) -> bool needs { Image, Draw, Metal, std.Unsafe } {
+    let device = Metal.device() ?? return false
+    defer Image.release(device)
+    let source = Image.read(Image.strings(), text(c"Heart.metal"), 4, mut error) ?? return false
+    let liquid = Image.read(Image.strings(), text(c"Liquid.metal"), 4, mut error) ?? return false
+    let library = Metal.library(device, Image.append(source, liquid), .None, mut error) ?? return false
+    defer Image.release(library)
+    let pipeline = compile(device, library, c"renderHeart", mut error) ?? return false
+    defer Image.release(pipeline)
+    let heart = render(pipeline, 1024, 1024) ?? return false
+    let sheet = render(pipeline, 96 * 20, 96) ?? return false
+    if !save(sheet, text(c"build/Pulse-heart.png")) { return false }
+    let chart = compile(device, library, c"renderLiquid", mut error) ?? return false
+    defer Image.release(chart)
+    let surface = render(chart, 768, 256) ?? return false
+    save(surface, text(c"build/Pulse-liquid.png")) && icons(heart)
+}
+
+pub fn main() -> u8 {
+    provide { Image, Draw, Metal, std.Unsafe } {
+        let pool = Image.push()
+        defer Image.pop(pool)
+        let error: u64 = 0
+        if generate(mut error) { return 0 }
+        let reason = if error == 0 { text(c"Check the output paths and Metal device") } else { Object { raw: error } }
+        Image.log(text(c"Cannot build Pulse artwork: %@"), .Some(reason))
+        1
+    }
+}

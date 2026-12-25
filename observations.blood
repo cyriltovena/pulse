@@ -1,0 +1,163 @@
+namespace pulse
+
+priv extern service Observer {
+    fn capacity(buffer: u64, size: i32) -> i32 = "proc_listallpids"
+    fn list(@ptr mut pids: [i32], size: i32) -> i32 = "proc_listallpids"
+    @objc("initWithPID:executable:") fn label(obj: Object, pid: i32, executable: Object) -> Object
+    @objc("initWithRow:identity:") fn record(obj: Object, move row: Process, identity: Object) -> Object
+    @objc("initWithRows:count:") fn sockets(obj: Object, @ptr rows: [Process], count: u64) -> Object
+    @objc("read:count:wall:seconds:")
+    fn traffic(reader: Object, @ptr rows: [Process], count: u64, wall: f64, seconds: f64) -> Option<Object>
+    @objc("arrayWithCapacity:") fn records(cls: Object, count: u64) -> Object
+    @objc("records") fn existing(frame: Object) -> Option<Object>
+    @objc("setRecords:agents:") fn assign(frame: Object, records: Object, agents: Object)
+    @objc("setSockets:") fn set_sockets(frame: Object, sockets: Object)
+    @objc("setTraffic:") fn set_traffic(frame: Object, traffic: Option<Object>)
+}
+
+// Only an exact executable name can establish a coding agent root.
+// No command arguments or environment variables enter the history.
+priv fn agent_title(name: [u8]) -> Option<std.ffi.CStr> {
+    if name == b"codex" { return .Some(c"Codex") }
+    if name == b"claude" { return .Some(c"Claude") }
+    if name == b"cursor-agent" { return .Some(c"Cursor Agent") }
+    if name == b"opencode" { return .Some(c"OpenCode") }
+    if name == b"gemini" { return .Some(c"Gemini") }
+    if name == b"aider" { return .Some(c"Aider") }
+    if name == b"copilot" { return .Some(c"Copilot") }
+    .None
+}
+
+priv fn list_pids() -> Vec<i32> needs { Observer } {
+    let count = Observer.capacity(0, 0)
+    if count <= 0 || count > 536870783 { return Vec.new<i32>() }
+    let capacity = count + 128
+    let ids: Vec<i32> = [0 for _ in 0..capacity.to_u64()]
+    let used = Observer.list(mut ids, capacity * 4)
+    if used <= 0 || used >= capacity { return Vec.new<i32>() }
+    ids.truncate(used.to_u64())
+    ids.sort()
+    ids
+}
+
+priv fn executable_matches(identity: Object, name: [u8]) -> bool needs { Identity, NS, std.Unsafe } {
+    let bytes = NS.string_bytes(Identity.executable(identity))
+    if bytes.is_null() { return false }
+    for i in 0..name.len() {
+        if bytes.read_at(i) != name[i] { return false }
+    }
+    bytes.read_at(name.len()) == 0
+}
+
+priv fn identify(pid: i32, name: [u8], record: Option<Object>) -> Object
+        needs { Observer, Identity, AppKit, NS, Runtime, std.Unsafe } {
+    if record is .Some(prior) {
+        let identity = record_data<Observation>(prior).read().identity
+        // exec can change the name without changing the PID or start time.
+        if executable_matches(identity, name) { return identity }
+    }
+    let label = utf8_string(name) ?? text(c"")
+    Runtime.autorelease(Observer.label(Runtime.alloc(Runtime.named(c"PUIdentity")), pid, label))
+}
+
+priv fn unchanged(a: Process, b: Process) -> bool {
+    a.pid == b.pid && a.start == b.start && a.ticks == b.ticks && a.memory == b.memory &&
+    a.cpu == b.cpu && a.agent == b.agent && a.parent == b.parent && a.parent_index == b.parent_index
+}
+
+// Quiet processes often have identical observations for minutes. Reuse
+// their immutable records without retaining a chain of previous frames.
+priv fn observations(previous: Object, before: [Process], rows: [Process], labels: [Object]) -> Object
+        needs { Observer, Runtime, NS, std.Unsafe } {
+    let records = Observer.records(NS.arrays(), rows.len())
+    let cls = Runtime.named(c"PURecord")
+    let j: u64 = 0
+    for i in 0..rows.len() {
+        while j < before.len() && before[j].pid < rows[i].pid { j += 1 }
+        if j < before.len() && unchanged(before[j], rows[i]) {
+            let item = NS.at(previous, j)
+            if record_data<Observation>(item).read().identity.raw == labels[i].raw {
+                NS.add(records, item)
+                continue
+            }
+        }
+        let item = Observer.record(Runtime.alloc(cls), rows[i], labels[i])
+        NS.add(records, item)
+        Runtime.release(item)
+    }
+    records
+}
+
+priv fn collect_processes(frame: Object, last: Option<Object>, elapsed: u64, reader: Object, wall: f64, seconds: f64)
+        needs { Observer, Identity, AppKit, NS, Runtime, Cores, Chart, Darwin, std.Unsafe } {
+    let ids = list_pids()
+    if ids.is_empty() { return }
+    let previous = if last is .Some(prior) { Observer.existing(prior) ?? array() } else { array() }
+    let before = [observation(previous, k).row for k in 0..NS.count(previous)]
+    let rows = Vec.new<Process>()
+    let labels = Vec.new<Object>()
+    rows.reserve(ids.len())
+    labels.reserve(ids.len())
+    let roots = dictionary()
+    let j: u64 = 0
+    let total: u64 = 0
+    for pid in ids {
+        if pid <= 0 { continue }
+        total += 1
+        let usage = process_usage(pid) ?? continue
+        let info = process_info(pid) ?? continue
+        let id = pid.to_u32()
+        while j < before.len() && before[j].pid < id { j += 1 }
+        let prior: Option<Object> = if j < before.len() && before[j].pid == id && before[j].start == usage.start {
+            .Some(NS.at(previous, j))
+        } else { .None }
+        let bytes: [u8] = if info.name[0] == 0 { info.command[0..16] } else { info.name[0..32] }
+        let name = bytes[0..std.bytes.find_byte(bytes, 0, bytes.len(), 0)]
+        labels.push(identify(pid, name, prior))
+        let agent = agent_title(name)
+        if agent is .Some(title) { NS.put(roots, text(title), number(id.to_u64())) }
+        rows.push(Process { pid: id, parent: info.parent, start: usage.start, ticks: usage.user + usage.system,
+                            memory: usage.footprint, agent: if agent is .Some { id } else { 0 }, cpu: -1.0, parent_index: 0 })
+    }
+    let attributed = processes(before, mut rows, elapsed, processor_count().to_u32())
+    let state = frame_data(frame)
+    let data = state.read()
+    data.total = total
+    data.attributed = attributed
+    state.write(data)
+    let sockets = Observer.sockets(Runtime.alloc(Runtime.named(c"PUPortSample")), rows, rows.len())
+    Observer.set_sockets(frame, sockets)
+    Runtime.release(sockets)
+    Observer.set_traffic(frame, Observer.traffic(reader, rows, rows.len(), wall, seconds))
+    Observer.assign(frame, observations(previous, before, rows, labels), roots)
+}
+
+test "only exact agent executables qualify as roots" {
+    assert agent_title("codex") is .Some
+    assert agent_title("claude") is .Some
+    assert agent_title("cursor-agent") is .Some
+    assert agent_title("opencode") is .Some
+    assert agent_title("gemini") is .Some
+    assert agent_title("aider") is .Some
+    assert agent_title("copilot") is .Some
+    assert agent_title("node") is .None
+    assert agent_title("claude-helper") is .None
+    assert agent_title("codex --help") is .None
+}
+
+test "record reuse requires identical identity, counters, display rank and parent" {
+    let a = task(42, 17, 1000, 50)
+    assert unchanged(a, a)
+    let b = a
+    b.start += 1
+    assert !unchanged(a, b)
+    b = a
+    b.parent_index = 1
+    assert !unchanged(a, b)
+    b = a
+    b.cpu = 2.0
+    assert !unchanged(a, b)
+    b = a
+    b.agent = 17
+    assert !unchanged(a, b)
+}

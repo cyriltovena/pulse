@@ -1,0 +1,89 @@
+namespace pulse
+
+priv extern service Panel {
+    @objc_class("NSPanel") fn panels() -> Object
+    @objc_class("NSVisualEffectView") fn effects() -> Object
+    fn lookup(name: std.ffi.CStr) -> Option<Object> = "objc_lookUpClass"
+    @objc("setContentView:") fn content(view: Object, child: Object)
+    @objc("setMaterial:") fn material(view: Object, value: i64)
+    @objc("setBlendingMode:") fn blend(view: Object, value: i64)
+    @objc("setState:") fn state(view: Object, value: i64)
+    @objc("type") fn event_type(event: Object) -> u64
+    @objc("handleKey:") fn handle(view: Object, event: Object) -> bool
+    @objc("dismissInspection") fn dismiss(view: Object)
+    @objc("terminate:") fn quit(app: Object, sender: Option<Object>)
+    @objc_super("orderOut:") fn hide(window: Object, cls: Object, sender: Option<Object>)
+    @objc_super("sendEvent:") fn send(window: Object, cls: Object, event: Object)
+    @c_symbol("pu_set_dashboard") fn set_dashboard() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("pu_order_out") fn order_out() -> std.ffi.CFn<fn(Object, Selector, Option<Object>) -> ()>
+    @c_symbol("pu_send_event") fn send_event() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+}
+
+priv fn register_panel() needs { Runtime, AppKit, Panel } {
+    let cls = Runtime.subclass(Panel.panels(), c"PUPanel", 0)
+    method(cls, c"setDashboard:", Panel.set_dashboard().raw(), c"v@:@")
+    method(cls, c"dashboard", Runtime.property().raw(), c"@@:")
+    method(cls, c"canBecomeKeyWindow", Runtime.yes().raw(), c"B@:")
+    method(cls, c"orderOut:", Panel.order_out().raw(), c"v@:@")
+    method(cls, c"sendEvent:", Panel.send_event().raw(), c"v@:@")
+    Runtime.register(cls)
+}
+
+// Resolve the glass class at runtime. macOS 15 can still load the binary
+// and uses a HUD material behind the identical AppKit view hierarchy.
+priv fn install_backdrop(window: Object, view: Object, glass: Option<Object>)
+        needs { Panel, Runtime, Control, Menu, Layer } {
+    let cls = glass ?? Panel.effects()
+    let backdrop = Control.init(Runtime.alloc(cls), Menu.bounds(view))
+    defer Runtime.release(backdrop)
+    if glass is .Some {
+        Layer.radius(backdrop, 22.0)
+        Panel.content(backdrop, view)
+    } else {
+        Panel.material(backdrop, 13) // NSVisualEffectMaterialHUDWindow
+        Panel.blend(backdrop, 0) // Behind the window
+        Panel.state(backdrop, 1) // Active
+        Layer.backed(backdrop, true)
+        Layer.radius(Layer.of(backdrop), 22.0)
+        Layer.mask(Layer.of(backdrop), true)
+        Control.add(backdrop, view)
+    }
+    Panel.content(window, backdrop)
+}
+
+@c_fn("pu_set_dashboard")
+priv fn set_dashboard(this: Object, cmd: Selector, view: Object) {
+    provide { Runtime, AppKit, Application, Panel, View, Menu, Control, Layer } {
+        View.resize(view, WIDTH_SIZABLE | HEIGHT_SIZABLE)
+        Application.set_appearance(this, Application.appearance(view))
+        keep(this, c"dashboard", .Some(view))
+        install_backdrop(this, view, Panel.lookup(c"NSGlassEffectView"))
+    }
+}
+
+@c_fn("pu_order_out")
+priv fn order_out(this: Object, cmd: Selector, sender: Option<Object>) {
+    provide { Runtime, AppKit, Panel } {
+        Panel.hide(this, Runtime.named(c"PUPanel"), sender)
+        if get(this, c"dashboard") is .Some(view) { Panel.dismiss(view) }
+    }
+}
+
+@c_fn("pu_send_event")
+priv fn send_event(this: Object, cmd: Selector, event: Object) {
+    provide { Runtime, AppKit, Panel, Application, Menu } {
+        if Panel.event_type(event) == 10 {
+            if get(this, c"dashboard") is .Some(view) && Panel.handle(view, event) { return }
+            if Application.key(event) == 53 {
+                Menu.hide(this, .None)
+                return
+            }
+            if (Application.flags(event) & COMMAND_KEY) != 0 &&
+               Application.characters(event) is .Some(key) && AppKit.equal(key, text(c"q")) {
+                Panel.quit(app(), .None)
+                return
+            }
+        }
+        Panel.send(this, Runtime.named(c"PUPanel"), event)
+    }
+}
