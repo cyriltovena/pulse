@@ -149,7 +149,13 @@ Package {
             "pu_init_traffic", "pu_traffic_count", "pu_traffic_rows", "pu_rates_for", "pu_interface_type",
             "pu_start_monitor", "pu_stop_monitor", "pu_close_monitor", "pu_read_report", "pu_read_traffic",
             "processData", "matchesForFilter:agentsOnly:", "withParentAt:", "pu_init_list",
-            "pu_result_count", "pu_result_maximum", "pu_process_for_row", "pu_depth_for_row"
+            "pu_result_count", "pu_result_maximum", "pu_process_for_row", "pu_depth_for_row",
+            "NSRunningApplication", "runningApplicationWithProcessIdentifier:", "localizedName",
+            "bundleIdentifier", "executable", "appName", "rangeOfString:", "lastPathComponent",
+            "stringByDeletingPathExtension", "NSURL", "fileURLWithPath:isDirectory:",
+            "CFBundleCopyInfoDictionaryForURL", "proc_pidpath", "pu_init_process", "pu_process_usage",
+            "pu_init_identity", "pu_process_name", "pu_process_app", "pu_process_bundle",
+            "pu_process_agent", "pu_set_parent", "pu_release_process"
         ]
     }
     deps: [Dep { name: "motion", source: .Blood }]

@@ -94,7 +94,7 @@ priv fn record_data<T>(this: Object) -> std.ffi.MutPtr<T> needs { Runtime, std.U
 }
 
 @export("pulse_register")
-pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler, History, Timeline, Status, Accelerator, Docker, Nettop, RankingView } {
+pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Buttons, Tiles, Chart, Cores, Device, Target, Sockets, Sampler, History, Timeline, Status, Accelerator, Docker, Nettop, RankingView, Identity } {
     register_search()
     register_heart()
     register_buttons()
@@ -111,10 +111,25 @@ pub fn register_classes() -> bool needs { Runtime, AppKit, Search, Heart, Button
     register_docker()
     register_traffic()
     register_ranking()
+    register_identity()
     true
 }
 
 priv fn conform(cls: Object, name: std.ffi.CStr) needs { Runtime } {
     let added = Runtime.conform(cls, Runtime.proto(name))
     assert added
+}
+
+// Inline records need nullable handles without an extra allocation for
+// each observation. Pair every owned handle with release_object in dealloc.
+priv fn optional(handle: Object) -> Option<Object> {
+    if handle.raw == 0 { .None } else { .Some(handle) }
+}
+
+priv fn owned(value: Option<Object>) -> Object needs { Runtime } {
+    if value is .Some(obj) { Runtime.retain(obj) } else { Object { raw: 0 } }
+}
+
+priv fn release_object(handle: Object) needs { Runtime } {
+    if handle.raw != 0 { Runtime.release(handle) }
 }

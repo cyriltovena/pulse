@@ -344,7 +344,7 @@ static void testTargetIdentity(void) {
 
 static PUProcessTarget *target(pid_t pid, uint64_t start) {
     pulse_Process row = {.pid = pid, .start = start};
-    PUProcess *process = [[PUProcess alloc] initWithUsage:row identity:nil agent:nil];
+    PUProcess *process = [[NSClassFromString(@"PUProcess") alloc] initWithUsage:row identity:nil agent:nil];
     return [[NSClassFromString(@"PUProcessTarget") alloc] initWithProcess:process];
 }
 
@@ -504,7 +504,7 @@ static void capture(NSView *view, NSString *name) {
         case 960: case 971: label.name = @"curl"; break;
         default: return nil;
     }
-    return [[PUProcess alloc] initWithUsage:row identity:label agent:nil];
+    return [[NSClassFromString(@"PUProcess") alloc] initWithUsage:row identity:label agent:nil];
 }
 - (instancetype)initWithSample:(pulse_Sample)sample {
     if (!(self = [super initWithSample:sample])) return nil;

@@ -60,33 +60,63 @@ priv fn process_matches(owner: Object, pid: u32, query: Object) -> bool needs { 
         NS.contains(decimal(pid.to_u64()), query)
 }
 
-@export("pulse_port_type")
-pub fn port_type(move port: Object) -> Object needs { AppKit, Rows } {
-    text(if Rows.udp(port) { c"UDP" } else { c"TCP" })
+priv fn protocol_name(udp: bool) -> Object needs { AppKit } {
+    text(if udp { c"UDP" } else { c"TCP" })
 }
 
-@export("pulse_port_scope")
-pub fn port_scope(move port: Object) -> Object needs { AppKit, Rows } {
-    text(match Rows.binding(port) {
+priv fn binding_name(scope: u8) -> Object needs { AppKit } {
+    text(match scope {
         0 => c"Loopback"
         1 => c"All IPs"
         _ => c"One IP"
     })
 }
 
-priv fn port_matches(owner: Object, port: Object, filter: Option<Object>) -> bool needs { AppKit, NS, Rows } {
-    let .Some(terms) = filter else { return true }
+@export("pulse_port_type")
+pub fn port_type(move port: Object) -> Object needs { AppKit, Rows } { protocol_name(Rows.udp(port)) }
+
+@export("pulse_port_scope")
+pub fn port_scope(move port: Object) -> Object needs { AppKit, Rows } { binding_name(Rows.binding(port)) }
+
+@derive(Copy)
+priv enum PortTerm {
+    Port(Object)
+    PID(Object)
+    Search { term: Object, tcp: bool, udp: bool, bindings: [bool; 3] }
+}
+
+// Localized comparisons are expensive. Match the fixed protocol and
+// binding labels once per term, independent of the number of open ports.
+priv fn port_terms(query: Object) -> Vec<PortTerm> needs { AppKit, NS } {
+    let terms = Vec.new<PortTerm>()
+    if NS.length(query) == 0 { return terms }
+    let parts = NS.split(NS.lower(query), NS.whitespace(NS.charsets()))
+    for i in 0..NS.count(parts) {
+        let term = NS.at(parts, i)
+        if NS.length(term) == 0 { continue }
+        if NS.prefix(term, text(c":")) { terms.push(.Port(NS.from(term, 1))) }
+        else if NS.prefix(term, text(c"pid:")) { terms.push(.PID(NS.from(term, 4))) }
+        else {
+            terms.push(.Search { term, tcp: NS.matches(protocol_name(false), term), udp: NS.matches(protocol_name(true), term),
+                bindings: [NS.matches(binding_name(0), term), NS.matches(binding_name(1), term), NS.matches(binding_name(2), term)] })
+        }
+    }
+    terms
+}
+
+priv fn port_matches(owner: Object, port: Object, terms: [PortTerm]) -> bool needs { AppKit, NS, Rows } {
+    if terms.is_empty() { return true }
     let pid = Rows.usage(owner).pid
     let label = decimal(Rows.port(port).to_u64())
-    for i in 0..NS.count(terms) {
-        let term = NS.at(terms, i)
-        if NS.length(term) == 0 { continue }
-        if NS.prefix(term, text(c":")) {
-            if !AppKit.equal(label, NS.from(term, 1)) { return false }
-        } else if NS.prefix(term, text(c"pid:")) {
-            if !AppKit.equal(decimal(pid.to_u64()), NS.from(term, 4)) { return false }
-        } else if !process_matches(owner, pid, term) && !NS.contains(label, term) &&
-                !NS.matches(port_type(port), term) && !NS.matches(port_scope(port), term) { return false }
+    for item in terms {
+        let found = match item {
+            .Port(value) => AppKit.equal(label, value)
+            .PID(value) => AppKit.equal(decimal(pid.to_u64()), value)
+            .Search { term, tcp, udp, bindings } =>
+                (if Rows.udp(port) { udp } else { tcp }) || bindings[std.num.min(Rows.binding(port).to_u64(), 2)] ||
+                process_matches(owner, pid, term) || NS.contains(label, term)
+        }
+        if !found { return false }
     }
     true
 }
@@ -94,7 +124,7 @@ priv fn port_matches(owner: Object, port: Object, filter: Option<Object>) -> boo
 priv fn port_rows(frame: Object, scope: i64, query: Object, mut out: Vec<DetailRow>) needs { AppKit, NS, Rows } {
     let .Some(sockets) = Rows.sockets(frame) else { return }
     let ports = Rows.ports(sockets)
-    let terms: Option<Object> = if NS.length(query) == 0 { .None } else { .Some(NS.split(NS.lower(query), NS.whitespace(NS.charsets()))) }
+    let terms = port_terms(query)
     for i in 0..NS.count(ports) {
         let port = NS.at(ports, i)
         if (scope == PORTS + 1 && Rows.udp(port)) || (scope == PORTS + 2 && !Rows.udp(port)) { continue }

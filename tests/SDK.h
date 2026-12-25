@@ -25,6 +25,7 @@ CHECK_FIELD(pulse_ResourceUsage, system, struct rusage_info_v0, ri_system_time);
 CHECK_FIELD(pulse_ResourceUsage, footprint, struct rusage_info_v0, ri_phys_footprint);
 CHECK_FIELD(pulse_ResourceUsage, start, struct rusage_info_v0, ri_proc_start_abstime);
 
+_Static_assert(PROC_PIDPATHINFO_MAXSIZE == 4096, "Executable path buffer");
 _Static_assert(PROC_PIDTBSDINFO == 3 && RUSAGE_INFO_V0 == 0, "Process info flavors");
 _Static_assert(PROC_FLAG_SYSTEM == 1 && PROC_FLAG_INEXIT == 4, "Process exclusion flags");
 _Static_assert(TASK_AUDIT_TOKEN == 15 && TASK_AUDIT_TOKEN_COUNT == 8 && sizeof(audit_token_t) == 32, "Audit token");

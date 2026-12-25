@@ -13,42 +13,9 @@ static NSString *agentName(const char *name) {
     return nil;
 }
 
-// Reuse the label across samples. Neither a PID nor an executable name alone
-// identifies a process, and exec can change the name without changing the PID.
 @interface PUIdentity : NSObject
 @property(nonatomic, readonly) NSString *name, *appName, *bundleID, *executable;
-@end
-
-@implementation PUIdentity
-- (instancetype)initWithPID:(pid_t)pid executable:(NSString *)name {
-    if (!(self = [super init])) return nil;
-    _executable = name;
-    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-    _name = app.localizedName ?: name;
-    _bundleID = app.bundleIdentifier;
-    if (_bundleID || !name.length) return self;
-
-    // macOS truncates long helper names. Resolve the executable inside its
-    // containing app, retaining only the display name and bundle identifier.
-    char buffer[PROC_PIDPATHINFO_MAXSIZE];
-    if (proc_pidpath(pid, buffer, sizeof(buffer)) <= 0) return self;
-    NSString *path = [NSString stringWithUTF8String:buffer];
-    if (!path.length) return self;
-    NSRange contents = [path rangeOfString:@".app/Contents/"];
-    if (contents.location == NSNotFound) return self;
-    NSString *bundle = [path substringToIndex:contents.location + 4];
-    NSDictionary *info = CFBridgingRelease(CFBundleCopyInfoDictionaryForURL(
-        (__bridge CFURLRef)[NSURL fileURLWithPath:bundle isDirectory:YES]));
-    NSString *executable = info[@"CFBundleExecutable"];
-    NSString *binary = path.lastPathComponent;
-    if (executable.length && ([binary isEqual:executable] ||
-        [binary hasPrefix:[executable stringByAppendingString:@" Helper"]])) {
-        _bundleID = info[@"CFBundleIdentifier"];
-        _appName = bundle.lastPathComponent.stringByDeletingPathExtension;
-        _name = [_appName stringByAppendingString:[binary substringFromIndex:executable.length]];
-    }
-    return self;
-}
+- (instancetype)initWithPID:(pid_t)pid executable:(NSString *)name;
 @end
 
 // A quiet process can have the same counters for minutes. Share its exact
@@ -79,18 +46,7 @@ BOOL PUMatchesProcess(NSString *name, NSString *agent, uint32_t pid, NSString *f
 
 @interface PUProcess ()
 @property(nonatomic, readwrite) PUProcess *parent;
-@end
-@implementation PUProcess
-- (instancetype)initWithUsage:(pulse_Process)usage identity:(PUIdentity *)identity agent:(NSString *)agent {
-    if ((self = [super init])) {
-        _usage = usage;
-        _agent = agent;
-        _bundleID = identity.bundleID;
-        _name = displayName(usage, identity, agent);
-        _appName = identity.appName ?: _name;
-    }
-    return self;
-}
+- (instancetype)initWithUsage:(pulse_Process)usage identity:(PUIdentity *)identity agent:(NSString *)agent;
 @end
 
 static int comparePIDs(const void *left, const void *right) {
@@ -125,7 +81,7 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
     PURecord *record = _records[i];
     pulse_Process row = record.row;
     NSString *agent = row.agent ? _agentsByPID[@(row.agent)] : nil;
-    return [[PUProcess alloc] initWithUsage:row identity:record.identity agent:agent];
+    return [[NSClassFromString(@"PUProcess") alloc] initWithUsage:row identity:record.identity agent:agent];
 }
 
 - (PUProcess *)withParentAt:(NSUInteger)i {
@@ -256,7 +212,7 @@ typedef char PUName[sizeof(((struct proc_bsdinfo *)0)->pbi_name) + 1];
         if (j < last.visible && previous[j].pid == (uint32_t)pid && previous[j].start == usage.ri_proc_start_abstime)
             identity = last->_records[j].identity;
         if (!identity || strcmp(name, identity.executable.UTF8String))
-            identity = [[PUIdentity alloc] initWithPID:pid executable:[NSString stringWithUTF8String:name] ?: @""];
+            identity = [[NSClassFromString(@"PUIdentity") alloc] initWithPID:pid executable:[NSString stringWithUTF8String:name] ?: @""];
         [labels addObject:identity];
         NSString *agent = agentName(name);
         if (agent) roots[@(pid)] = agent;
