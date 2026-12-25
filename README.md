@@ -117,13 +117,15 @@ The local app is `build/Pulse.app`. Quit it before you reopen a new build.
 - `make capture` records native test views in `build/` after about 32 seconds. **These captures contain real process names, IDs and open ports.** Review them before sharing.
 - `make release` runs the tests and creates a versioned archive and SHA-256 checksum in `dist/`. It verifies the extracted bundle, architecture, signature, version and sample command.
 
-Blood calls AppKit directly through `@objc` and `@objc_class`. It builds the menu, toolbar, metric cards and filter buttons, positions the panel and selects the sort order. Objective-C owns the windows and views, receives system events and draws the charts. The panel uses native glass on macOS 26 and later with a compatible SDK and a visual effect view on earlier systems.
+## How it works
 
-A serial worker reads Mach, process, network and IOKit counters about once per second. Blood computes deltas and prepares each visible chart series and its scale, including gaps. It uses `std.slice.partition_point` to find samples when you scrub or step through history. AppKit keeps the selected frames until you return to live data.
+The Pulse app runs entirely from Blood source. [The entry point](entry.blood) starts AppKit or runs the `--version` and `--sample` commands. [The class registry](runtime.blood) uses the Objective-C runtime to register native views, the panel and the application delegate. Blood calls AppKit with `@objc` and `@objc_super`. AppKit calls back into Blood with `@c_fn`. The panel uses native glass on macOS 26 and later, with a visual effect view on earlier systems.
 
-Foundation matches localized process names. Blood uses `std.slice.sort_by_key` to rank processes, order whole branches and keep the parents of search results. AppKit creates process objects on demand. For local Docker, Blood reads IDs and counters with `std.json.Cursor` and calculates guest CPU and memory use.
+[A serial worker](queue.blood) reads Mach, process, network and IOKit counters about once per second. Each [history frame](frame.blood) keeps its measurements and process identities together. The main thread holds a snapshot when you inspect a spike. Blood uses `std.slice.partition_point` to find nearby samples, `std.slice.sort_by_key` to rank processes and `std.json.Cursor` to read local Docker statistics.
 
-Metal renders the 3D heart and liquid surface at build time. Blood’s `motion` curves control the beat and recoil. Core Animation interpolates between samples. The heart responds to the selected activity, with CPU as the source in Memory. History and Reduce Motion disable the animation. There is no continuous render loop.
+[A separate Blood tool](tools/icon/main.blood) runs the Metal shaders at build time to create the icon, heart frames and liquid chart texture. The `motion` package sets the beat and recoil. Core Animation interpolates between samples. The heart responds to the selected activity, with CPU as the source in Memory. History and Reduce Motion disable the animation. There is no continuous render loop.
+
+The [native tests](tests/Tests.m) use Objective-C to exercise the same Blood classes from a separate test library. They compare method signatures with AppKit and [system record layouts](tests/SDK.h) with the macOS SDK. The app bundle excludes the test library, test fixtures and artwork tool.
 
 ## License
 
