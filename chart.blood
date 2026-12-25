@@ -22,7 +22,10 @@ priv struct Wave {
     scale: Scale
 }
 
+priv fn uptime() -> f64 needs { Chart } { Chart.uptime(Chart.info(Chart.info_class())) }
+
 priv extern service Chart {
+    @objc("systemUptime") fn uptime(info: Object) -> f64
     @objc_super("hitTest:") fn hit(view: Object, cls: Object, move point: Point) -> Option<Object>
     @objc("superview") fn parent(view: Object) -> Option<Object>
     @objc("respondsToSelector:") fn responds(obj: Object, sel: Selector) -> bool

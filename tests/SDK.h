@@ -77,3 +77,15 @@ _Static_assert(CURLOPT_URL == 10002 && CURLOPT_TIMEOUT_MS == 155 && CURLOPT_WRIT
                CURLINFO_RESPONSE_CODE == 2097154 && CURLOPT_UNIX_SOCKET_PATH == 10231 &&
                CURLOPT_PROXY == 10004 && CURLOPT_NOSIGNAL == 99 && CURLOPT_WRITEFUNCTION == 20011 &&
                CURLE_OK == 0, "Docker socket options");
+
+#import <poll.h>
+#import <fcntl.h>
+#import <time.h>
+CHECK_LAYOUT(pulse_LocalClock, struct tm);
+CHECK_FIELD(pulse_LocalClock, second, struct tm, tm_sec);
+CHECK_FIELD(pulse_LocalClock, minute, struct tm, tm_min);
+CHECK_FIELD(pulse_LocalClock, hour, struct tm, tm_hour);
+_Static_assert(sizeof(time_t) == 8 && sizeof(struct pollfd) == 8 && offsetof(struct pollfd, events) == 4 &&
+               offsetof(struct pollfd, revents) == 6 && POLLIN == 1, "nettop stream");
+_Static_assert(F_SETFD == 2 && FD_CLOEXEC == 1 && _SC_OPEN_MAX == 5 && SIGHUP == 1 &&
+               EINTR == 4 && QOS_CLASS_UTILITY == 17, "nettop process management");

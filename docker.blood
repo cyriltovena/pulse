@@ -35,7 +35,6 @@ priv extern service Docker {
     @objc("fileSystemRepresentation") fn file(path: Object) -> std.ffi.Ptr<u8>
     @objc("stringByExpandingTildeInPath") fn expand(path: Object) -> Object
     @objc("socketPath") fn socket(reader: Object) -> Option<Object>
-    @objc("systemUptime") fn uptime(info: Object) -> f64
     @objc("lengthOfBytesUsingEncoding:") fn size(string: Object, encoding: u64) -> u64
     @objc("appendBytes:length:") fn append(body: Object, bytes: std.ffi.Ptr<u8>, count: u64)
     @objc("initWithReply:identifier:previous:") fn container(obj: Object, reply: Object, key: Object, previous: Option<Object>) -> Option<Object>
@@ -171,8 +170,6 @@ priv fn connect_docker(reader: Object) -> u64 needs { Docker, AppKit, NS } {
     }
     handle
 }
-
-priv fn uptime() -> f64 needs { Docker, Chart } { Docker.uptime(Chart.info(Chart.info_class())) }
 
 priv fn docker_get(reader: Object, handle: u64, path: Object, deadline: f64) -> Option<Object>
         needs { Runtime, AppKit, Docker, Chart, NS, Collections, std.Unsafe } {

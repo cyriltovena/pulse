@@ -227,39 +227,29 @@ static void testPorts(void) {
     puts("PASS  Local TCP and UDP owners remain attached to the exact sample after close");
 }
 
-@interface PULoopbackReader : PUTrafficReader
-@end
-@implementation PULoopbackReader
-- (const char *)interfaceType { return "loopback"; }
-@end
-
-@interface PUReportReader : PUTrafficReader
-@property(nonatomic) NSString *report;
-@property(nonatomic) BOOL stopped;
-@end
-@implementation PUReportReader
-- (NSMutableData *)readReport {
-    NSMutableData *data = [[_report dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
-    [data appendBytes:"" length:1];
-    return data;
-}
-- (void)stop { _stopped = YES; }
-@end
-
 static void testTrafficClock(void) {
-    PUReportReader *reader = [PUReportReader new];
+    __block NSString *report;
+    __block BOOL stopped = NO;
+    Class cls = testSubclass(@"PUTrafficReader", "PUReportReader");
+    overrideMethod(cls, "readReport", ^NSData *(id self) {
+        (void)self;
+        return [report dataUsingEncoding:NSUTF8StringEncoding];
+    });
+    overrideMethod(cls, "stop", ^(id self) { (void)self; stopped = YES; });
+    objc_registerClassPair(cls);
+    PUTrafficReader *reader = [cls new];
     pulse_Process target = {.pid = 42, .start = 11};
     struct tm day = {.tm_year = 126, .tm_mon = 0, .tm_mday = 1, .tm_isdst = -1};
     double midnight = mktime(&day);
     NSString *header = @"time,,bytes_in,bytes_out,\n";
-    reader.report = [header stringByAppendingString:@"23:59:59.900000,app.42,100,200,\n"];
+    report = [header stringByAppendingString:@"23:59:59.900000,app.42,100,200,\n"];
     assert(![reader read:&target count:1 wall:midnight seconds:0].count);
-    reader.report = [header stringByAppendingString:@"00:00:00.900000,app.42,130,220,\n"];
+    report = [header stringByAppendingString:@"00:00:00.900000,app.42,130,220,\n"];
     pulse_Traffic rates = [[reader read:&target count:1 wall:midnight+1 seconds:1] ratesFor:target];
     assert(rates.pid == 42 && fabs(rates.down - 30) < .001 && fabs(rates.up - 20) < .001);
-    assert(![reader read:&target count:1 wall:midnight+2 seconds:1] && !reader.stopped);
-    assert(![reader read:&target count:1 wall:midnight+3 seconds:1] && reader.stopped);
-    reader.report = [header stringByAppendingString:@"00:00:04.000000,app.42,160,250,\n"];
+    assert(![reader read:&target count:1 wall:midnight+2 seconds:1] && !stopped);
+    assert(![reader read:&target count:1 wall:midnight+3 seconds:1] && stopped);
+    report = [header stringByAppendingString:@"00:00:04.000000,app.42,160,250,\n"];
     assert(![reader read:&target count:1 wall:midnight+4 seconds:1].count);
     puts("PASS  Network clock rollover, stale reports, restart and fresh baseline");
 }
@@ -275,7 +265,10 @@ static void testTraffic(void) {
     assert(peer >= 0);
     pulse_Process target = {.pid = getpid(), .start = 123};
     char buffer[8192] = {0};
-    PULoopbackReader *reader = [PULoopbackReader new];
+    Class cls = testSubclass(@"PUTrafficReader", "PULoopbackReader");
+    overrideMethod(cls, "interfaceType", ^const char *(id self) { (void)self; return "loopback"; });
+    objc_registerClassPair(cls);
+    PUTrafficReader *reader = [cls new];
     PUTrafficSample *sample;
     double prior = 0;
     for (int i = 0; i < 3; i++) {
@@ -495,7 +488,7 @@ static void capture(NSView *view, NSString *name) {
         {.pid = 960, .start = 1, .down = s.down * .05, .up = s.up * .09},
         {.pid = 971, .start = 1, .down = s.down * .02, .up = s.up * .01}
     };
-    _rates = [[PUTrafficSample alloc] initWithData:[NSData dataWithBytes:rates length:sizeof(rates)]];
+    _rates = [[NSClassFromString(@"PUTrafficSample") alloc] initWithData:[NSData dataWithBytes:rates length:sizeof(rates)]];
     return _rates;
 }
 - (PUProcess *)processMatching:(pulse_Process)row {

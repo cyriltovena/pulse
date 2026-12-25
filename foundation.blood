@@ -15,6 +15,8 @@ priv extern service NS {
     @objc("doubleValue") fn double(number: Object) -> f64
     @objc("UTF8String") fn string_bytes(string: Object) -> std.ffi.Ptr<u8>
     @objc_class("NSMutableData") fn buffers() -> Object
+    @objc("dataWithLength:") fn buffer(cls: Object, size: u64) -> Object
+    @objc("setLength:") fn resize_data(buffer: Object, size: u64)
     @objc("data") fn empty_data(cls: Object) -> Object
     @objc_class("NSData") fn data() -> Object
     @objc_class("NSNumber") fn numbers() -> Object
