@@ -50,13 +50,13 @@ Use `brew install --cask cyriltovena/tap/cyriltovena-pulse` for a copy in `/Appl
 
 ### Release archive
 
-Download the archive and its checksum from the same release. For version 0.1.10, use an empty folder and run these commands there.
+Download the archive and its checksum from the same release. For version 0.1.11, use an empty folder and run these commands there.
 
 ```sh
-shasum -a 256 -c pulse-0.1.10-macos-universal.tar.gz.sha256 &&
-tar -xzf pulse-0.1.10-macos-universal.tar.gz &&
-codesign --verify --deep --strict pulse-0.1.10-macos-universal/Pulse.app &&
-open "$PWD/pulse-0.1.10-macos-universal/Pulse.app"
+shasum -a 256 -c pulse-0.1.11-macos-universal.tar.gz.sha256 &&
+tar -xzf pulse-0.1.11-macos-universal.tar.gz &&
+codesign --verify --deep --strict pulse-0.1.11-macos-universal/Pulse.app &&
+open "$PWD/pulse-0.1.11-macos-universal/Pulse.app"
 ```
 
 The app has an ad hoc signature and no Apple notarization. The checksum verifies the download against the release. The signature checks bundle integrity. Neither establishes a verified developer identity. If macOS blocks launch, you can build from source. Keep the app in its own folder. To remove it, turn off **Open at Login**, quit Pulse and delete that folder.
@@ -130,10 +130,10 @@ Pulse contacts the public GitHub releases API only for a manual check or after y
 
 ## Build and test
 
-Use a logged-in Apple silicon Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion`, `transfusion` and `semver` packages.
+Use a logged-in Apple silicon Mac with Xcode Command Line Tools, a Metal-capable GPU and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). The default compiler is `~/.blood/bin/blood`. Set `BLOOD` to override it. The first build resolves the pinned `motion`, `transfusion` and `semver` packages.
 
 ```sh
-export BLOOD_TOOLCHAIN=0.0.23
+export BLOOD_TOOLCHAIN=0.0.25
 make test
 make run
 ```
